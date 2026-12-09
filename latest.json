@@ -3,7 +3,7 @@
     "file": "bundle.tar",
     "sha256": "34aeff80f65cf0596a32bfa7a9a6ec88717fd6bc1c24d9a52680b081bc48999e"
   },
-  "commit": "6e17631a1f3a9b33b403ce143de329e563f116e0",
+  "commit": "14dee106f30ad0b32be165cc0a8acb9e9e55ccac",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -31,7 +31,7 @@
       },
       "file": "workbook.zx",
       "interface": "workbook.zx.d.ts",
-      "interface_sha256": "d945a9a5d60c3485cdb943b25c08164472514a7f8139188d9343a3a89a93f8d3",
+      "interface_sha256": "76ab73981b96d8365e52f69badf39d938d88e2bd021fa95510eb0d84bb29da63",
       "kind": "library",
       "sha256": "faa6074aa6bac7260f50dbc74607ae63aadcee851ff7315edd7bc3eacd83bcf2",
       "source": "workbook.ts"
@@ -48,8 +48,8 @@
   },
   "name": "ziran/gnumeric",
   "toolchain": {
-    "commit": "1a059284ec251edfa8d3bcfc162030fd0c67c3d0",
-    "compiler_sha256": "4f0f125970f2e1a364e2ab611c3a9ca18dc7bed4359a3b8c8d39aa0eb25c7edb",
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
