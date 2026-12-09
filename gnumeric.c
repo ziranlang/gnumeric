@@ -102,11 +102,10 @@ typedef struct {
 
 static GnmChartCache chart_cache[CHART_CACHE_LIMIT];
 
-static void workbook_finalize(void *data) {
-  GnmBook *book = data;
-  if (!book || book->closed) {
-    return;
-  }
+/* Release every resource the workbook owns; the ZX finalizer keeps freeing
+ * the wrapper struct because free() may run while the userdata value is
+ * still reachable and would leave it pointing at freed memory. */
+static void workbook_release(GnmBook *book) {
   book->closed = 1;
   if (book->view) {
     g_object_unref(book->view);
@@ -116,11 +115,23 @@ static void workbook_finalize(void *data) {
     g_free(book->sheets[i].name);
   }
   g_free(book->sheets);
+  book->sheets = NULL;
+  book->sheet_count = 0;
   for (int i = 0; i < CHART_CACHE_LIMIT; i++) {
     if (chart_cache[i].book == book) {
       chart_cache[i].book = NULL;
       chart_cache[i].valid = 0;
     }
+  }
+}
+
+static void workbook_finalize(void *data) {
+  GnmBook *book = data;
+  if (!book) {
+    return;
+  }
+  if (!book->closed) {
+    workbook_release(book);
   }
   g_free(book);
 }
@@ -2369,7 +2380,7 @@ static ZxValue method_free(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   (void)fn;
   GnmBook *book = check_book(args, count, "free");
   if (!book->closed) {
-    workbook_finalize(book);
+    workbook_release(book);
   }
   return zx_null();
 }
