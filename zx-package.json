@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "ziran/gnumeric",
+  "description": "Native libspreadsheet document bindings for Tao workbooks.",
+  "entries": {
+    "workbook": {
+      "source": "workbook.ts",
+      "kind": "library"
+    }
+  },
+  "hosts": {
+    "native": "native.json"
+  }
+}
