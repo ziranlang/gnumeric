@@ -1,9 +1,9 @@
 {
   "bundle": {
     "file": "bundle.tar",
-    "sha256": "5b0f38e6d188b2f2e03412cc9eda0dc8cdd51c9b3d89219f25002dfa680d54e7"
+    "sha256": "34aeff80f65cf0596a32bfa7a9a6ec88717fd6bc1c24d9a52680b081bc48999e"
   },
-  "commit": "baf6d94bf33ba79be6dbf86b2f4a44a3a735adf5",
+  "commit": "6e17631a1f3a9b33b403ce143de329e563f116e0",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -40,7 +40,7 @@
   "format": 1,
   "hosts": {
     "files": {
-      "gnumeric.c": "d4594db980c3150d457b070e40d6f84e07c5654a407f2ea7c9f9c4f9d72ec026",
+      "gnumeric.c": "2a9a21f41887e7f393a3bf1ee38b026bdca7984e69afafe073183768ab290159",
       "native.json": "3430d9da1ca53c99b0e213082842e967f42344e934215962c3e8b7dc53573f91"
     },
     "native": "native.json",
@@ -48,8 +48,8 @@
   },
   "name": "ziran/gnumeric",
   "toolchain": {
-    "commit": "228c0359e4b04470554fd22543ed10c06c416f51",
-    "compiler_sha256": "92c603e3f1365203606878d9afd2947346f487a46ee66cd834b4427530241799",
+    "commit": "1a059284ec251edfa8d3bcfc162030fd0c67c3d0",
+    "compiler_sha256": "4f0f125970f2e1a364e2ab611c3a9ca18dc7bed4359a3b8c8d39aa0eb25c7edb",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
