@@ -1,0 +1,56 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "5b0f38e6d188b2f2e03412cc9eda0dc8cdd51c9b3d89219f25002dfa680d54e7"
+  },
+  "commit": "baf6d94bf33ba79be6dbf86b2f4a44a3a735adf5",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "workbook": {
+      "api": {
+        "entry": -1,
+        "functions": 3,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "createWorkbook",
+                "type": "() => { \"save\": (arg0: string) => boolean; \"restore\": (arg0: { \"uri\": () => string; \"cells\": () => number; }) => boolean; \"snapshot\": () => { \"uri\": () => string; \"cells\": () => number; } | null; \"pasteRange\": (arg0: number, arg1: number, arg2: number, arg3: { \"columns\": () => number; \"rows\": () => number; }) => boolean; \"copyRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number) => { \"columns\": () => number; \"rows\": () => number; } | null; \"chartPng\": (arg0: number, arg1: number, arg2: number, arg3: number) => { \"mime\": string; \"__ziranResource\": number; } | null; \"chartBounds\": (arg0: number, arg1: number) => { \"bottomPts\": number; \"rightPts\": number; \"topPts\": number; \"leftPts\": number; } | null; \"chartCount\": (arg0: number) => number; \"sheetTabColor\": (arg0: number) => { \"hasFg\": boolean; \"hasBg\": boolean; \"fgRgba\": number; \"bgRgba\": number; } | null; \"formatRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number) => boolean; \"styleRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number, arg6: number, arg7: boolean) => boolean; \"cellStyle\": (arg0: number, arg1: number, arg2: number) => { \"borderRightWidth\": number; \"borderLeftWidth\": number; \"borderBottomWidth\": number; \"borderTopWidth\": number; \"borderRightRgba\": number; \"borderLeftRgba\": number; \"borderBottomRgba\": number; \"borderTopRgba\": number; \"fontName\": string; \"fontSize\": number; \"wrap\": boolean; \"alignH\": number; \"italic\": boolean; \"bold\": boolean; \"hasFg\": boolean; \"hasBg\": boolean; \"fgRgba\": number; \"bgRgba\": number; } | null; \"cellMerge\": (arg0: number, arg1: number, arg2: number) => { \"endCol\": number; \"endRow\": number; \"startCol\": number; \"startRow\": number; } | null; \"rowDistancePts\": (arg0: number, arg1: number, arg2: number) => number; \"colDistancePts\": (arg0: number, arg1: number, arg2: number) => number; \"rowHeight\": (arg0: number, arg1: number) => number; \"colWidth\": (arg0: number, arg1: number) => number; \"setRowsHidden\": (arg0: number, arg1: number, arg2: number, arg3: boolean) => boolean; \"colHidden\": (arg0: number, arg1: number) => boolean; \"rowHidden\": (arg0: number, arg1: number) => boolean; \"editStructure\": (arg0: number, arg1: number, arg2: number, arg3: boolean, arg4: boolean) => boolean; \"evaluateChanged\": (arg0: number) => void; \"evaluate\": () => void; \"setCell\": (arg0: number, arg1: number, arg2: number, arg3: string) => boolean; \"cellDisplay\": (arg0: number, arg1: number, arg2: number) => string; \"cellText\": (arg0: number, arg1: number, arg2: number) => string; \"cellCount\": () => number; \"columns\": (arg0: number) => number; \"rows\": (arg0: number) => number; \"addSheet\": (arg0: string) => boolean; \"setSheetVisible\": (arg0: number, arg1: boolean) => boolean; \"sheetVisible\": (arg0: number) => boolean; \"sheetName\": (arg0: number) => string; \"sheetCount\": () => number; \"revision\": () => number; \"isOds\": () => boolean; \"free\": () => void; } | null"
+              },
+              {
+                "name": "openWorkbook",
+                "type": "(arg0: string) => { \"save\": (arg0: string) => boolean; \"restore\": (arg0: { \"uri\": () => string; \"cells\": () => number; }) => boolean; \"snapshot\": () => { \"uri\": () => string; \"cells\": () => number; } | null; \"pasteRange\": (arg0: number, arg1: number, arg2: number, arg3: { \"columns\": () => number; \"rows\": () => number; }) => boolean; \"copyRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number) => { \"columns\": () => number; \"rows\": () => number; } | null; \"chartPng\": (arg0: number, arg1: number, arg2: number, arg3: number) => { \"mime\": string; \"__ziranResource\": number; } | null; \"chartBounds\": (arg0: number, arg1: number) => { \"bottomPts\": number; \"rightPts\": number; \"topPts\": number; \"leftPts\": number; } | null; \"chartCount\": (arg0: number) => number; \"sheetTabColor\": (arg0: number) => { \"hasFg\": boolean; \"hasBg\": boolean; \"fgRgba\": number; \"bgRgba\": number; } | null; \"formatRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number) => boolean; \"styleRange\": (arg0: number, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number, arg6: number, arg7: boolean) => boolean; \"cellStyle\": (arg0: number, arg1: number, arg2: number) => { \"borderRightWidth\": number; \"borderLeftWidth\": number; \"borderBottomWidth\": number; \"borderTopWidth\": number; \"borderRightRgba\": number; \"borderLeftRgba\": number; \"borderBottomRgba\": number; \"borderTopRgba\": number; \"fontName\": string; \"fontSize\": number; \"wrap\": boolean; \"alignH\": number; \"italic\": boolean; \"bold\": boolean; \"hasFg\": boolean; \"hasBg\": boolean; \"fgRgba\": number; \"bgRgba\": number; } | null; \"cellMerge\": (arg0: number, arg1: number, arg2: number) => { \"endCol\": number; \"endRow\": number; \"startCol\": number; \"startRow\": number; } | null; \"rowDistancePts\": (arg0: number, arg1: number, arg2: number) => number; \"colDistancePts\": (arg0: number, arg1: number, arg2: number) => number; \"rowHeight\": (arg0: number, arg1: number) => number; \"colWidth\": (arg0: number, arg1: number) => number; \"setRowsHidden\": (arg0: number, arg1: number, arg2: number, arg3: boolean) => boolean; \"colHidden\": (arg0: number, arg1: number) => boolean; \"rowHidden\": (arg0: number, arg1: number) => boolean; \"editStructure\": (arg0: number, arg1: number, arg2: number, arg3: boolean, arg4: boolean) => boolean; \"evaluateChanged\": (arg0: number) => void; \"evaluate\": () => void; \"setCell\": (arg0: number, arg1: number, arg2: number, arg3: string) => boolean; \"cellDisplay\": (arg0: number, arg1: number, arg2: number) => string; \"cellText\": (arg0: number, arg1: number, arg2: number) => string; \"cellCount\": () => number; \"columns\": (arg0: number) => number; \"rows\": (arg0: number) => number; \"addSheet\": (arg0: string) => boolean; \"setSheetVisible\": (arg0: number, arg1: boolean) => boolean; \"sheetVisible\": (arg0: number) => boolean; \"sheetName\": (arg0: number) => string; \"sheetCount\": () => number; \"revision\": () => number; \"isOds\": () => boolean; \"free\": () => void; } | null"
+              }
+            ],
+            "id": "workbook.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "workbook.zx",
+      "interface": "workbook.zx.d.ts",
+      "interface_sha256": "d945a9a5d60c3485cdb943b25c08164472514a7f8139188d9343a3a89a93f8d3",
+      "kind": "library",
+      "sha256": "faa6074aa6bac7260f50dbc74607ae63aadcee851ff7315edd7bc3eacd83bcf2",
+      "source": "workbook.ts"
+    }
+  },
+  "format": 1,
+  "hosts": {
+    "files": {
+      "gnumeric.c": "d4594db980c3150d457b070e40d6f84e07c5654a407f2ea7c9f9c4f9d72ec026",
+      "native.json": "3430d9da1ca53c99b0e213082842e967f42344e934215962c3e8b7dc53573f91"
+    },
+    "native": "native.json",
+    "service": null
+  },
+  "name": "ziran/gnumeric",
+  "toolchain": {
+    "commit": "228c0359e4b04470554fd22543ed10c06c416f51",
+    "compiler_sha256": "92c603e3f1365203606878d9afd2947346f487a46ee66cd834b4427530241799",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
