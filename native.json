@@ -1,0 +1,22 @@
+{
+  "register": "zx_gnumeric_register",
+  "native": {
+    "sources": [
+      "gnumeric.c"
+    ],
+    "packages": [
+      "libspreadsheet-1.12",
+      "libgsf-1",
+      "gmodule-2.0",
+      "librsvg-2.0",
+      "gtk+-3.0",
+      "gdk-pixbuf-2.0",
+      "pango",
+      "cairo",
+      "gio-2.0",
+      "gobject-2.0",
+      "glib-2.0",
+      "libxml-2.0"
+    ]
+  }
+}
