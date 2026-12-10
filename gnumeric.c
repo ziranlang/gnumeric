@@ -49,6 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define WB_MAX_ROWS (1 << 24)
@@ -1504,13 +1505,57 @@ static int write_output(WorkbookView *view, GsfOutput *output, const char *forma
   return ok;
 }
 
-static int write_bytes_atomic(const char *path, const guint8 *bytes, gsize length) {
-  char *temporary = g_strdup_printf("%s.tmp-%d", path, (int)getpid());
+static FILE *private_temporary(const char *path, char **temporary) {
+  *temporary = g_strdup_printf("%s.tmp-XXXXXX", path);
+  int fd = g_mkstemp(*temporary);
+  if (fd < 0) {
+    g_clear_pointer(temporary, g_free);
+    return NULL;
+  }
+  FILE *file = fchmod(fd, 0600) == 0 ? fdopen(fd, "wb") : NULL;
+  if (!file) {
+    close(fd);
+    g_unlink(*temporary);
+    g_clear_pointer(temporary, g_free);
+  }
+  return file;
+}
+
+static GsfOutput *temporary_output(const char *path, int private_save,
+                                   char **temporary) {
+  if (private_save) {
+    FILE *file = private_temporary(path, temporary);
+    if (!file) {
+      return NULL;
+    }
+    GsfOutput *output = gsf_output_stdio_new_FILE(*temporary, file, FALSE);
+    if (!output) {
+      fclose(file);
+    }
+    return output;
+  }
+
+  *temporary = g_strdup_printf("%s.tmp-%d", path, (int)getpid());
+  GError *error = NULL;
+  GsfOutput *output = *temporary ? gsf_output_stdio_new(*temporary, &error) : NULL;
+  g_clear_error(&error);
+  return output;
+}
+
+static int write_bytes_atomic(const char *path, const guint8 *bytes, gsize length,
+                              int private_save) {
+  char *temporary = NULL;
+  FILE *file;
+  if (private_save) {
+    file = private_temporary(path, &temporary);
+  } else {
+    temporary = g_strdup_printf("%s.tmp-%d", path, (int)getpid());
+    file = temporary ? fopen(temporary, "wb") : NULL;
+  }
   if (!temporary) {
     return 0;
   }
   int ok = 0;
-  FILE *file = fopen(temporary, "wb");
   if (file) {
     ok = length == 0 || fwrite(bytes, 1, length, file) == length;
     if (fclose(file) != 0) {
@@ -1545,7 +1590,7 @@ static GsfOutput *first_sheet_csv(GnmBook *book) {
   return output;
 }
 
-static int book_save(GnmBook *book, const char *path) {
+static int book_save(GnmBook *book, const char *path, int private_save) {
   int ods = extension_is(path, ".ods");
   int csv = extension_is(path, ".csv");
   int ok = 0;
@@ -1555,12 +1600,8 @@ static int book_save(GnmBook *book, const char *path) {
       /* The focused sheet order and print setup persist through the
          memory round trip; the archive is repacked with formats. */
       if (write_output(book->view, output, "Gnumeric_OpenCalc:odf")) {
-        char *temporary = g_strdup_printf("%s.tmp-%d", path, (int)getpid());
-        GError *error = NULL;
-        GsfOutput *saved = temporary ? gsf_output_stdio_new(temporary, &error) : NULL;
-        if (temporary && !saved && error) {
-          g_error_free(error);
-        }
+        char *temporary = NULL;
+        GsfOutput *saved = temporary_output(path, private_save, &temporary);
         if (saved) {
           ok = ods_repack(gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output)),
                           gsf_output_size(output), saved, book);
@@ -1588,16 +1629,12 @@ static int book_save(GnmBook *book, const char *path) {
     if (output) {
       ok = write_bytes_atomic(path,
                               gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output)),
-                              gsf_output_size(output));
+                              gsf_output_size(output), private_save);
       g_object_unref(output);
     }
   } else {
-    char *temporary = g_strdup_printf("%s.tmp-%d", path, (int)getpid());
-    GError *error = NULL;
-    GsfOutput *saved = temporary ? gsf_output_stdio_new(temporary, &error) : NULL;
-    if (temporary && !saved && error) {
-      g_error_free(error);
-    }
+    char *temporary = NULL;
+    GsfOutput *saved = temporary_output(path, private_save, &temporary);
     if (saved) {
       ok = write_output(book->view, saved, "Gnumeric_XmlIO:sax");
       if (!gsf_output_is_closed(saved)) {
@@ -2937,7 +2974,8 @@ static ZxValue method_save(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   (void)fn;
   GnmBook *book = check_book(args, count, "save");
   char *path = zx_check_string(r, args, count, 1, NULL, "save");
-  int ok = book_save(book, path);
+  int private_save = count > 2 && zx_truth(args[2]);
+  int ok = book_save(book, path, private_save);
   free(path);
   return zx_boolean(ok);
 }

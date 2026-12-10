@@ -145,8 +145,8 @@ export interface Workbook {
   ) => boolean;
   snapshot: () => Snapshot | null;
   restore: (snapshot: Snapshot) => boolean;
-  /** Chooses .ods, .csv or .gnumeric by the path extension. */
-  save: (path: string) => boolean;
+  /** Chooses format by extension. A private save replaces the file with mode 0600. */
+  save: (path: string, privateSave?: boolean) => boolean;
   /** The first sheet as CSV text; null when it cannot be written. */
   csvText: () => string | null;
 }
