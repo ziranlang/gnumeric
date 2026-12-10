@@ -238,7 +238,7 @@ static int ensure_gnumeric(void) {
     go_error_info_free(error);
   }
   if (saved) {
-    setlocale(LC_ALL, saved);
+    go_setlocale(LC_ALL, saved);
     g_free(saved);
   }
 
@@ -1309,27 +1309,47 @@ static int extension_is(const char *path, const char *suffix) {
   return g_ascii_strcasecmp(path + length - count, suffix) == 0;
 }
 
-static WorkbookView *read_document(const guint8 *bytes, gsize length, const char *uri,
-                                   int ods, int xlsx) {
-  GsfInput *input = gsf_input_memory_new(bytes, length, FALSE);
-  if (!input) {
-    return NULL;
-  }
+static const char *const OPEN_ODS = "Gnumeric_OpenCalc:openoffice";
+static const char *const OPEN_XLSX = "Gnumeric_Excel:xlsx";
+static const char *const OPEN_GNUMERIC = "Gnumeric_XmlIO:sax";
+static const char *const OPEN_CSV = "Gnumeric_stf:stf_csvtab";
+
+static WorkbookView *read_input(GsfInput *input, const char *uri, const char *format) {
   GOIOContext *io = go_io_context_new(gnm_context);
-  GOFileOpener *opener = go_file_opener_for_id(ods    ? "Gnumeric_OpenCalc:openoffice"
-                                               : xlsx ? "Gnumeric_Excel:xlsx"
-                                                      : "Gnumeric_XmlIO:sax");
+  GOFileOpener *opener = go_file_opener_for_id(format);
   WorkbookView *view = NULL;
   if (opener) {
     view = workbook_view_new_from_input(input, uri, opener, io, NULL);
   }
   int failed = go_io_error_occurred(io);
   g_object_unref(io);
-  g_object_unref(input);
   if (failed && view) {
     g_object_unref(view);
     view = NULL;
   }
+  return view;
+}
+
+static WorkbookView *read_document(const guint8 *bytes, gsize length, const char *uri,
+                                   const char *format) {
+  GsfInput *input = gsf_input_memory_new(bytes, length, FALSE);
+  if (!input) {
+    return NULL;
+  }
+  WorkbookView *view = read_input(input, uri, format);
+  g_object_unref(input);
+  return view;
+}
+
+/* The CSV importer names the sheet after the file, so it reads the file
+   itself rather than an anonymous memory copy. */
+static WorkbookView *read_csv(const char *path, const char *uri) {
+  GsfInput *input = gsf_input_stdio_new(path, NULL);
+  if (!input) {
+    return NULL;
+  }
+  WorkbookView *view = read_input(input, uri, OPEN_CSV);
+  g_object_unref(input);
   return view;
 }
 
@@ -1415,6 +1435,7 @@ static GnmBook *book_open(const char *path) {
   int ods = extension_is(path, ".ods");
   int document = extension_is(path, ".gnumeric");
   int xlsx = extension_is(path, ".xlsx");
+  int csv = extension_is(path, ".csv");
   int zip = length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == 0x03 &&
             bytes[3] == 0x04;
   char *uri = document_uri(path);
@@ -1426,7 +1447,7 @@ static GnmBook *book_open(const char *path) {
     if (compact) {
       if (ods_repack(bytes, (gint64)length, compact, NULL)) {
         view = read_document(gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(compact)),
-                             gsf_output_size(compact), uri, 1, 0);
+                             gsf_output_size(compact), uri, OPEN_ODS);
         if (view && !ods_restore_formats(
                         view, gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(compact)),
                         gsf_output_size(compact))) {
@@ -1437,12 +1458,14 @@ static GnmBook *book_open(const char *path) {
       g_object_unref(compact);
     }
   } else if (document) {
-    view = read_document(bytes, length, uri, 0, 0);
-  } else if (xlsx || (!ods && !document && zip)) {
-    view = read_document(bytes, length, uri, 0, 1);
+    view = read_document(bytes, length, uri, OPEN_GNUMERIC);
+  } else if (csv) {
+    view = read_csv(path, uri);
+  } else if (xlsx || zip) {
+    view = read_document(bytes, length, uri, OPEN_XLSX);
     if (!view && zip) {
       /* Zip documents without the xlsx structure open as ODF. */
-      view = read_document(bytes, length, uri, 1, 0);
+      view = read_document(bytes, length, uri, OPEN_ODS);
       if (view) {
         ods = 1;
       }
@@ -1504,6 +1527,24 @@ static int write_bytes_atomic(const char *path, const guint8 *bytes, gsize lengt
   return ok;
 }
 
+/* The first sheet as CSV text in a memory output, or NULL on failure. */
+static GsfOutput *first_sheet_csv(GnmBook *book) {
+  GsfOutput *output = gsf_output_memory_new();
+  if (!output) {
+    return NULL;
+  }
+  Sheet *previous = wb_view_cur_sheet(book->view);
+  wb_view_sheet_focus(book->view,
+                      workbook_sheet_by_index(wb_view_get_workbook(book->view), 0));
+  int ok = write_output(book->view, output, "Gnumeric_stf:stf_csv");
+  wb_view_sheet_focus(book->view, previous);
+  if (!ok) {
+    g_object_unref(output);
+    return NULL;
+  }
+  return output;
+}
+
 static int book_save(GnmBook *book, const char *path) {
   int ods = extension_is(path, ".ods");
   int csv = extension_is(path, ".csv");
@@ -1543,18 +1584,11 @@ static int book_save(GnmBook *book, const char *path) {
       g_object_unref(output);
     }
   } else if (csv) {
-    GsfOutput *output = gsf_output_memory_new();
+    GsfOutput *output = first_sheet_csv(book);
     if (output) {
-      Sheet *previous = wb_view_cur_sheet(book->view);
-      wb_view_sheet_focus(book->view,
-                          workbook_sheet_by_index(wb_view_get_workbook(book->view), 0));
-      ok = write_output(book->view, output, "Gnumeric_stf:stf_csv");
-      wb_view_sheet_focus(book->view, previous);
-      if (ok) {
-        ok = write_bytes_atomic(path,
-                                gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output)),
-                                gsf_output_size(output));
-      }
+      ok = write_bytes_atomic(path,
+                              gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output)),
+                              gsf_output_size(output));
       g_object_unref(output);
     }
   } else {
@@ -2325,13 +2359,12 @@ static int book_restore_snapshot(GnmBook *book, GnmSnapshot *snapshot) {
   if (!bytes || !length) {
     return 0;
   }
-  WorkbookView *view = read_document(bytes, length, snapshot->uri, 0, 0);
+  WorkbookView *view = read_document(bytes, length, snapshot->uri, OPEN_GNUMERIC);
   if (!view) {
     return 0;
   }
   g_object_unref(book->view);
   book->view = view;
-  book->is_ods = 0;
   invalidate_chart_cache(book);
   return book_refresh(book);
 }
@@ -2909,6 +2942,21 @@ static ZxValue method_save(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   return zx_boolean(ok);
 }
 
+static ZxValue method_csv_text(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                               size_t count) {
+  (void)fn;
+  GnmBook *book = check_book(args, count, "csvText");
+  GsfOutput *output = first_sheet_csv(book);
+  if (!output) {
+    return zx_null();
+  }
+  ZxValue text = zx_utf8_bytes(
+      r, (const char *)gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output)),
+      (size_t)gsf_output_size(output));
+  g_object_unref(output);
+  return text;
+}
+
 static ZxValue native_open(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                            size_t count) {
   (void)fn;
@@ -2960,6 +3008,7 @@ static ZxValue native_open_build(ZxRuntime *r, GnmBook *book) {
   bind(r, &methods, "snapshot", method_snapshot);
   bind(r, &methods, "restore", method_restore_snapshot);
   bind(r, &methods, "save", method_save);
+  bind(r, &methods, "csvText", method_csv_text);
   return zx_userdata(r, &workbook_class, book, methods);
 }
 

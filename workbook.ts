@@ -147,6 +147,8 @@ export interface Workbook {
   restore: (snapshot: Snapshot) => boolean;
   /** Chooses .ods, .csv or .gnumeric by the path extension. */
   save: (path: string) => boolean;
+  /** The first sheet as CSV text; null when it cannot be written. */
+  csvText: () => string | null;
 }
 
 export interface ImageHandleLike {
@@ -158,7 +160,7 @@ interface Handle {
   [method: string]: unknown;
 }
 
-/** Opens .gnumeric, .ods, .xlsx and zip documents; null when unreadable. */
+/** Opens .gnumeric, .ods, .xlsx, .csv and zip documents; null when unreadable. */
 export function openWorkbook(path: string): Workbook | null {
   const handle = openBinding(path) as Handle | null;
   return handle ? (handle as unknown as Workbook) : null;

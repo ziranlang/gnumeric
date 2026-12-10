@@ -38,5 +38,9 @@ with prefix-rewritten .pc files) supplies it through `PKG_CONFIG_PATH`.
   `sheet_delete_cols` and `clipboard_paste_region` report success as FALSE;
   the module exposes plain success/failure booleans to TypeScript.
 - Saves are atomic (temporary file plus rename). `.ods` archives are
-  repacked with the original number formats preserved, matching the legacy
-  Workbook's round-trip behavior.
+  repacked with the original number formats preserved.
+- `.csv` files open through Gnumeric's CSV importer. `save` writes the first
+  sheet for a `.csv` path, and `csvText()` returns the same CSV as text, for
+  tools that print it instead of writing a file.
+- `restore` keeps the document's kind, so an ODS document keeps its column
+  widths after an undo.
