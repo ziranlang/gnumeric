@@ -8,7 +8,7 @@ installed Gnumeric library directly through pkg-config and exposes one
 - Registration: `zx_gnumeric_register` binds `gnumeric.open` and
   `gnumeric.create`; applications call them through `native(...)`.
 - The typed surface in `workbook.ts` is the engine contract shared with the
-  portable Workbook engine: the editor swaps implementations without changing
+  built-in Workbook engine: the editor swaps implementations without changing
   call sites.
 
 ## Editing text versus display text

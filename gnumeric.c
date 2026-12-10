@@ -1,4 +1,4 @@
-// Tao Workbook document module: libspreadsheet (Gnumeric) bindings.
+// Workbook document module: libspreadsheet (Gnumeric) bindings.
 
 // The module links the installed Gnumeric library directly through
 // pkg-config (libspreadsheet-1.12) and exposes the document calls the
@@ -103,7 +103,7 @@ typedef struct {
 
 static GnmChartCache chart_cache[CHART_CACHE_LIMIT];
 
-/* Release every resource the workbook owns; the ZX finalizer keeps freeing
+/* Release every resource the workbook owns; the finalizer keeps freeing
  * the wrapper struct because free() may run while the userdata value is
  * still reachable and would leave it pointing at freed memory. */
 static void workbook_release(GnmBook *book) {
@@ -2442,7 +2442,7 @@ static int book_set_sheet_visible(GnmBook *book, int index, int visible) {
   return 1;
 }
 
-/* --------------------------------------------------- ZX methods */
+/* --------------------------------------------------- methods */
 
 static ZxValue method_free(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                            size_t count) {

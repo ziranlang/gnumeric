@@ -1,6 +1,6 @@
 // Typed Workbook document surface backed by the Gnumeric library.
 
-// The portable engine implements the same interface for new workbooks and
+// The built-in engine implements the same interface for new workbooks and
 // CSV, so the editor only swaps implementations. Positions are zero based;
 // rows(sheet)/columns(sheet) report the used extent (at least 1). Colors
 // pack as 0xRRGGBBAA, matching the editor.
