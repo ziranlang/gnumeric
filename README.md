@@ -1,6 +1,6 @@
 # gnumeric
 
-Gnumeric (libspreadsheet) document bindings for Tao. The module links the
+Gnumeric (libspreadsheet) document bindings for Ziran. The module links the
 installed Gnumeric library directly through pkg-config and exposes one
 `Workbook` userdata class with the document calls the Workbook editor needs.
 

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/gnumeric",
-  "description": "Native libspreadsheet document bindings for Tao workbooks.",
+  "description": "Open and save spreadsheets with the Gnumeric library.",
   "entries": {
     "workbook": {
       "source": "workbook.ts",
