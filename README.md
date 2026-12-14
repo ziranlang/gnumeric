@@ -15,6 +15,15 @@ The Linux host also registers `gnumeric.pickFile` and `gnumeric.printSheet`
 from `dialogs.c`. GTK opens a display only when the app requests a chooser,
 preview or print dialog. The `cell` command works without a display.
 
+## Sheet operations
+
+`renameSheet` updates formula references. `duplicateSheet` inserts a visible
+copy after the source, and `moveSheet` takes the final zero-based index.
+`deleteSheet` and `setSheetVisible` require another visible sheet before
+removing or hiding a tab. `setSheetTabColor` accepts an RRGGBBAA number or
+zero to clear the color. The browser document uses `findReference` and
+`sheetPrefix` from the formula module when rewriting cell references.
+
 ## Editing text versus display text
 
 `cellText` reports the full real value for the formula bar and in-cell

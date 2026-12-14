@@ -2498,19 +2498,34 @@ static int book_restore_snapshot(GnmBook *book, GnmSnapshot *snapshot) {
 
 /* --------------------------------------------------- sheets */
 
+static int sheet_name_available(Workbook *wb, Sheet *current, const char *name) {
+  if (!name || !*name || !g_utf8_validate(name, -1, NULL) ||
+      g_utf8_strlen(name, -1) > 31 || strpbrk(name, "[]:*?/\\")) {
+    return 0;
+  }
+  Sheet *existing = workbook_sheet_by_name(wb, name);
+  return !existing || existing == current;
+}
+
+static int sheets_changed(GnmBook *book) {
+  invalidate_chart_cache(book);
+  return book_refresh(book);
+}
+
 static int book_add_sheet(GnmBook *book, const char *name) {
   if (!book->view) {
     return 0;
   }
   Workbook *workbook = wb_view_get_workbook(book->view);
+  if (!sheet_name_available(workbook, NULL, name)) {
+    return 0;
+  }
   Sheet *added = workbook_sheet_add(workbook, -1, 256, 65536);
   if (!added) {
     return 0;
   }
-  if (name && name[0]) {
-    g_object_set(added, "name", name, NULL);
-  }
-  return book_refresh(book);
+  g_object_set(added, "name", name, NULL);
+  return sheets_changed(book);
 }
 
 static int book_sheet_visible(GnmBook *book, int index) {
@@ -2523,12 +2538,22 @@ static int book_sheet_visible(GnmBook *book, int index) {
   return visibility == 0;
 }
 
+static int another_visible_sheet(GnmBook *book, int index) {
+  for (int i = 0; i < book->sheet_count; i++) {
+    if (i != index && book_sheet_visible(book, i)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int book_set_sheet_visible(GnmBook *book, int index, int visible) {
   Sheet *sheet = book_sheet(book, index);
-  if (!sheet) {
+  if (!sheet || (!visible && !another_visible_sheet(book, index))) {
     return 0;
   }
   g_object_set(sheet, "visibility", visible ? 0 : 1, NULL);
+  book->revision++;
   return 1;
 }
 
@@ -2611,6 +2636,96 @@ static ZxValue method_add_sheet(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   int ok = book_add_sheet(book, name);
   free(name);
   return zx_boolean(ok);
+}
+
+static ZxValue named_sheet_change(ZxRuntime *r, const ZxValue *args, size_t count,
+                                  int duplicate) {
+  const char *op = duplicate ? "duplicateSheet" : "renameSheet";
+  GnmBook *book = check_book(args, count, op);
+  int index = (int)zx_check_number(args, count, 1, op);
+  Sheet *sheet = book_sheet(book, index);
+  if (!sheet) {
+    return zx_boolean(0);
+  }
+  Workbook *wb = wb_view_get_workbook(book->view);
+  char *name = zx_check_string(r, args, count, 2, NULL, op);
+  if (!sheet_name_available(wb, duplicate ? NULL : sheet, name)) {
+    free(name);
+    return zx_boolean(0);
+  }
+  if (duplicate) {
+    sheet = sheet_dup(sheet);
+    if (!sheet) {
+      free(name);
+      return zx_boolean(0);
+    }
+    workbook_sheet_attach_at_pos(wb, sheet, index + 1);
+    g_object_set(sheet, "visibility", GNM_SHEET_VISIBILITY_VISIBLE, NULL);
+  }
+  g_object_set(sheet, "name", name, NULL);
+  free(name);
+  return zx_boolean(sheets_changed(book));
+}
+
+static ZxValue method_rename_sheet(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                   size_t count) {
+  (void)fn;
+  return named_sheet_change(r, args, count, 0);
+}
+
+static ZxValue method_duplicate_sheet(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                      size_t count) {
+  (void)fn;
+  return named_sheet_change(r, args, count, 1);
+}
+
+static ZxValue method_move_sheet(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                 size_t count) {
+  (void)r;
+  (void)fn;
+  GnmBook *book = check_book(args, count, "moveSheet");
+  int index = (int)zx_check_number(args, count, 1, "moveSheet");
+  int dest = (int)zx_check_number(args, count, 2, "moveSheet");
+  Sheet *sheet = book_sheet(book, index);
+  if (!sheet || dest < 0 || dest >= book->sheet_count) {
+    return zx_boolean(0);
+  }
+  workbook_sheet_move(sheet, dest - index);
+  return zx_boolean(sheets_changed(book));
+}
+
+static ZxValue method_delete_sheet(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                   size_t count) {
+  (void)r;
+  (void)fn;
+  GnmBook *book = check_book(args, count, "deleteSheet");
+  int index = (int)zx_check_number(args, count, 1, "deleteSheet");
+  Sheet *sheet = book_sheet(book, index);
+  if (!sheet || !another_visible_sheet(book, index)) {
+    return zx_boolean(0);
+  }
+  workbook_sheet_delete(sheet);
+  return zx_boolean(sheets_changed(book));
+}
+
+static ZxValue method_set_tab_color(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                    size_t count) {
+  (void)r;
+  (void)fn;
+  GnmBook *book = check_book(args, count, "setSheetTabColor");
+  int index = (int)zx_check_number(args, count, 1, "setSheetTabColor");
+  guint32 rgba = (guint32)zx_check_number(args, count, 2, "setSheetTabColor");
+  Sheet *sheet = book_sheet(book, index);
+  if (!sheet) {
+    return zx_boolean(0);
+  }
+  GnmColor *color = rgba ? gnm_color_new_go(rgba) : NULL;
+  g_object_set(sheet, "tab-background", color, "tab-foreground", NULL, NULL);
+  if (color) {
+    style_color_unref(color);
+  }
+  book->revision++;
+  return zx_boolean(1);
 }
 
 static ZxValue method_rows(ZxRuntime *r, ZxValue fn, const ZxValue *args,
@@ -3129,6 +3244,11 @@ static ZxValue native_open_build(ZxRuntime *r, GnmBook *book) {
   bind(r, &methods, "sheetVisible", method_sheet_visible);
   bind(r, &methods, "setSheetVisible", method_set_sheet_visible);
   bind(r, &methods, "addSheet", method_add_sheet);
+  bind(r, &methods, "renameSheet", method_rename_sheet);
+  bind(r, &methods, "duplicateSheet", method_duplicate_sheet);
+  bind(r, &methods, "moveSheet", method_move_sheet);
+  bind(r, &methods, "deleteSheet", method_delete_sheet);
+  bind(r, &methods, "setSheetTabColor", method_set_tab_color);
   bind(r, &methods, "rows", method_rows);
   bind(r, &methods, "columns", method_columns);
   bind(r, &methods, "cellCount", method_cell_count);

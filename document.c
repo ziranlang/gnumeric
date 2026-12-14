@@ -51,10 +51,23 @@ static zx_value names(zx_value book) {
   return result;
 }
 
+static int name_available(zx_value all, zx_value name, int except) {
+  if (!zxv_length(name) || zxv_length(name) > 31) {
+    return 0;
+  }
+  zx_value lower = zxv_method0(name, "toLowerCase");
+  for (int i = 0; i < zxv_length(all); i++) {
+    if (i != except &&
+        zxv_equal(lower, zxv_method0(get(at(all, i), "name"), "toLowerCase"))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static zx_value add_sheet(zx_value book, zx_value args) {
   zx_value name = at(args, 0), all = sheets(book);
-  if (!zxv_length(name) || zxv_length(name) > 31 || zxv_length(all) >= MaxSheets ||
-      zxv_as_number(zxv_method1(names(book), "indexOf", name)) >= 0) {
+  if (zxv_length(all) >= MaxSheets || !name_available(all, name, -1)) {
     return zxv_boolean(0);
   }
   push(all, zxv_record("name", name, "visible", zxv_boolean(1), "cells", zxv_object(),
@@ -74,8 +87,143 @@ static zx_value visible(zx_value book, zx_value args) {
   return get(page(book, args), "visible");
 }
 
+static int another_visible(zx_value all, int target) {
+  for (int i = 0; i < zxv_length(all); i++) {
+    if (i != target && zxv_truth(get(at(all, i), "visible"))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static zx_value set_visible(zx_value book, zx_value args) {
+  if (!zxv_truth(page(book, args)) ||
+      (!zxv_truth(at(args, 1)) && !another_visible(sheets(book), integer(args, 0)))) {
+    return zxv_boolean(0);
+  }
   set(page(book, args), "visible", at(args, 1));
+  return zxv_boolean(1);
+}
+
+static zx_value set_tab_color(zx_value book, zx_value args) {
+  zx_value sheet = page(book, args), color = at(args, 1);
+  if (!zxv_truth(sheet)) {
+    return zxv_boolean(0);
+  }
+  set(sheet, "tabColor",
+      zxv_truth(color) ? zxv_record("hasBg", zxv_boolean(1), "bgRgba", color, "hasFg",
+                                    zxv_boolean(0), "fgRgba", zxv_number(0))
+                       : zxv_null());
+  return zxv_boolean(1);
+}
+
+// Rewrite only parsed references to the target. Keep string literals, range
+// endpoints and absolute markers intact, even when a name contains a quote.
+static void rewrite_sheet_refs(zx_value book, int target, zx_value prefix) {
+  zx_value all = sheets(book), old_names = names(book);
+  for (int i = 0; i < zxv_length(all); i++) {
+    zx_value cells = get(at(all, i), "cells"), keys = zxv_keys(cells);
+    for (int k = 0; k < zxv_length(keys); k++) {
+      zx_value item = zxv_get(cells, at(keys, k));
+      if (!zxv_truth(item)) {
+        continue;
+      }
+      zx_value source = get(item, "text");
+      if (zxv_char_code(source, 0) != '=') {
+        continue;
+      }
+      zx_value result = zxv_string("");
+      int from = 0, pos = 1;
+      while (pos < zxv_length(source)) {
+        zx_value ref = zxv_call3(service(book, "findReference"), source,
+                                 zxv_number(pos), old_names);
+        if (!zxv_truth(ref)) {
+          break;
+        }
+        pos = field(ref, "end");
+        if (field(ref, "sheet") != target) {
+          continue;
+        }
+        result = zxv_concat(
+            result, zxv_method2(source, "slice", zxv_number(from), get(ref, "start")));
+        from = pos;
+        if (zxv_truth(prefix)) {
+          while (from > field(ref, "start") && zxv_char_code(source, from - 1) != '!') {
+            from--;
+          }
+          result = zxv_concat(result, prefix);
+        } else {
+          result = zxv_concat(result, zxv_string("#REF!"));
+        }
+      }
+      if (from) {
+        set(item, "text",
+            zxv_concat(result, zxv_method1(source, "slice", zxv_number(from))));
+      }
+    }
+  }
+}
+
+static zx_value rename_sheet(zx_value book, zx_value args) {
+  int index = integer(args, 0);
+  zx_value name = at(args, 1);
+  if (!zxv_truth(page(book, args)) || !name_available(sheets(book), name, index)) {
+    return zxv_boolean(0);
+  }
+  rewrite_sheet_refs(book, index, zxv_call1(service(book, "sheetPrefix"), name));
+  set(page(book, args), "name", name);
+  return zxv_boolean(1);
+}
+
+static zx_value duplicate_sheet(zx_value book, zx_value args) {
+  zx_value all = sheets(book), name = at(args, 1), next = zxv_array();
+  if (zxv_length(all) >= MaxSheets || !zxv_truth(page(book, args)) ||
+      !name_available(all, name, -1)) {
+    return zxv_boolean(0);
+  }
+  zx_value copy = clone(page(book, args));
+  if (!zxv_truth(copy)) {
+    return zxv_boolean(0);
+  }
+  set(copy, "name", name);
+  set(copy, "visible", zxv_boolean(1));
+  for (int i = 0; i < zxv_length(all); i++) {
+    push(next, at(all, i));
+    if (i == integer(args, 0)) {
+      push(next, copy);
+    }
+  }
+  set(book, "sheets", next);
+  return zxv_boolean(1);
+}
+
+static zx_value move_sheet(zx_value book, zx_value args) {
+  zx_value all = sheets(book), target = page(book, args);
+  int from = integer(args, 0), to = integer(args, 1);
+  if (!zxv_truth(target) || to < 0 || to >= zxv_length(all)) {
+    return zxv_boolean(0);
+  }
+  int step = from < to ? 1 : -1;
+  for (int i = from; i != to; i += step) {
+    zxv_set(all, zxv_number(i), at(all, i + step));
+  }
+  zxv_set(all, zxv_number(to), target);
+  return zxv_boolean(1);
+}
+
+static zx_value delete_sheet(zx_value book, zx_value args) {
+  zx_value all = sheets(book), next = zxv_array();
+  int index = integer(args, 0);
+  if (!zxv_truth(page(book, args)) || !another_visible(all, index)) {
+    return zxv_boolean(0);
+  }
+  rewrite_sheet_refs(book, index, zxv_null());
+  for (int i = 0; i < zxv_length(all); i++) {
+    if (i != index) {
+      push(next, at(all, i));
+    }
+  }
+  set(book, "sheets", next);
   return zxv_boolean(1);
 }
 
@@ -740,6 +888,11 @@ static zx_value document(zx_value initial, zx_value services) {
   set(result, "sheetVisible", zxv_bind(visible, book));
   set(result, "setSheetVisible", zxv_bind(set_visible, book));
   set(result, "addSheet", zxv_bind(add_sheet, book));
+  set(result, "renameSheet", zxv_bind(rename_sheet, book));
+  set(result, "duplicateSheet", zxv_bind(duplicate_sheet, book));
+  set(result, "moveSheet", zxv_bind(move_sheet, book));
+  set(result, "deleteSheet", zxv_bind(delete_sheet, book));
+  set(result, "setSheetTabColor", zxv_bind(set_tab_color, book));
   set(result, "rows", zxv_bind(rows, book));
   set(result, "columns", zxv_bind(columns, book));
   set(result, "cellCount", zxv_bind(count_cells, book));

@@ -73,6 +73,14 @@ export interface Workbook {
   sheetVisible: (index: number) => boolean;
   setSheetVisible: (index: number, visible: boolean) => boolean;
   addSheet: (name: string) => boolean;
+  renameSheet: (index: number, name: string) => boolean;
+  /** Insert a visible, independent copy immediately after the source. */
+  duplicateSheet: (index: number, name: string) => boolean;
+  /** Destination is the final zero-based workbook index. */
+  moveSheet: (index: number, destination: number) => boolean;
+  deleteSheet: (index: number) => boolean;
+  /** Set the tab background, or pass zero for automatic colors. */
+  setSheetTabColor: (index: number, rgba: number) => boolean;
   rows: (sheet: number) => number;
   columns: (sheet: number) => number;
   cellCount: () => number;
