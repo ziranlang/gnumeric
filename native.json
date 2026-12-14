@@ -5,7 +5,8 @@
   },
   "native": {
     "sources": [
-      "gnumeric.c"
+      "gnumeric.c",
+      "dialogs.c"
     ],
     "packages": [
       "libspreadsheet-1.12",

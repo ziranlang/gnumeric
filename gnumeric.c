@@ -3198,8 +3198,11 @@ static ZxValue native_create(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   return native_open_build(r, book);
 }
 
+void zx_gnumeric_register_dialogs(ZxRuntime *runtime);
+
 void zx_gnumeric_register(ZxRuntime *r, void *host) {
   (void)host;
+  zx_gnumeric_register_dialogs(r);
   zx_register_native(r, "gnumeric.open", native_open);
   zx_register_native(r, "gnumeric.create", native_create);
 }

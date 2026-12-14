@@ -11,6 +11,10 @@ installed Gnumeric library directly through pkg-config and exposes one
   built-in Workbook engine: the editor swaps implementations without changing
   call sites.
 
+The Linux host also registers `gnumeric.pickFile` and `gnumeric.printSheet`
+from `dialogs.c`. GTK opens a display only when the app requests a chooser,
+preview or print dialog. The `cell` command works without a display.
+
 ## Editing text versus display text
 
 `cellText` reports the full real value for the formula bar and in-cell
