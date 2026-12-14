@@ -14,7 +14,13 @@
     }
   },
   "hosts": {
-    "native": "native.json"
+    "native": "native.json",
+    "service": "workbook-files/service.json",
+    "include": [
+      "workbook-files/"
+    ]
   },
-  "assets": ["LICENSE"]
+  "assets": [
+    "LICENSE"
+  ]
 }

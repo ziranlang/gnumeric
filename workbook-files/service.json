@@ -1,0 +1,4 @@
+{
+  "prepare": "zx_workbook_files_prepare",
+  "android": {"sources": ["android.c"], "java": ["WorkbookFiles.java"]}
+}
