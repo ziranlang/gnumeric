@@ -22,7 +22,11 @@ export interface CellStyle {
   hasFg: boolean;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
   alignH: number;
+  alignV?: number;
+  indent?: number;
+  script?: number;
   wrap: boolean;
   fontSize: number;
   fontName: string;

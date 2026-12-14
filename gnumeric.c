@@ -1967,9 +1967,10 @@ static int book_sheet_tab_color(GnmBook *book, int index, guint32 *bg, guint32 *
 /* Cell style with conditional formats overlaid; colors pack as 0xRRGGBBAA. */
 static int book_cell_style(GnmBook *book, int index, int row, int column,
                            guint32 *bg_rgba, guint32 *fg_rgba, int *has_bg, int *has_fg,
-                           int *bold, int *italic, int *align_h, int *wrap,
-                           double *font_size, char *font_name, size_t font_name_cap,
-                           guint32 *border_rgba, int *border_width) {
+                           int *bold, int *italic, int *underline, int *align_h,
+                           int *wrap, double *font_size, char *font_name,
+                           size_t font_name_cap, guint32 *border_rgba,
+                           int *border_width) {
   if (row < 0 || column < 0 || row >= WB_MAX_ROWS || column >= WB_MAX_COLS) {
     return 0;
   }
@@ -2024,6 +2025,7 @@ static int book_cell_style(GnmBook *book, int index, int row, int column,
   }
   *bold = gnm_style_get_font_bold(active);
   *italic = gnm_style_get_font_italic(active);
+  *underline = gnm_style_get_font_uline(active) != UNDERLINE_NONE;
   *align_h = (int)gnm_style_get_align_h(active);
   *wrap = gnm_style_get_wrap_text(active);
   *font_size = gnm_style_get_font_size(active);
@@ -2091,15 +2093,18 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
     return 0;
   }
   int valid =
-      command == 500 || command == 501 || command == 503 || command == 504 ||
-      (command >= 510 && command <= 512) || (command >= 520 && command <= 524) ||
-      (command >= 530 && command <= 535) || (command >= 540 && command <= 545) ||
-      (command >= 550 && command <= 552) || (command >= 560 && command <= 564);
+      command == 500 || command == 501 || command == 502 || command == 503 ||
+      command == 504 || (command >= 510 && command <= 518) ||
+      (command >= 520 && command <= 528) || (command >= 530 && command <= 535) ||
+      (command >= 540 && command <= 545) || (command >= 550 && command <= 552) ||
+      (command >= 560 && command <= 564) || (command >= 570 && command <= 575) ||
+      (command >= 580 && command <= 584);
   if (!valid) {
     return 0;
   }
   int bold = 0;
   int italic = 0;
+  int underline = 0;
   int align = 0;
   int has_bg = 0;
   int has_fg = 0;
@@ -2109,18 +2114,98 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
   name[0] = 0;
   double size = 10;
   book_cell_style(book, index, r0, c0, &colors[0], &colors[1], &has_bg, &has_fg, &bold,
-                  &italic, &align, dummy, &size, name, sizeof name, colors, dummy);
+                  &italic, &underline, &align, dummy, &size, name, sizeof name, colors,
+                  dummy);
+  if (command == 513 || command == 514) {
+    GnmRange merge;
+    merge.start.row = r0;
+    merge.start.col = c0;
+    merge.end.row = r1;
+    merge.end.col = c1;
+    if (command == 513) {
+      /* A single cell has nothing to merge; clear wipes the covered cells. */
+      if (r0 == r1 && c0 == c1) {
+        return 0;
+      }
+      /* gnm_sheet_merge_add reports TRUE on failure. */
+      if (gnm_sheet_merge_add(sheet, &merge, TRUE, NULL)) {
+        return 0;
+      }
+    } else {
+      GSList *overlaps = gnm_sheet_merge_get_overlap(sheet, &merge);
+      if (!overlaps) {
+        return 0;
+      }
+      for (GSList *node = overlaps; node; node = node->next) {
+        gnm_sheet_merge_remove(sheet, (GnmRange const *)node->data);
+      }
+      g_slist_free(overlaps);
+    }
+    invalidate_chart_cache(book);
+    mark_changed(book);
+    return 1;
+  }
   GnmStyle *style = gnm_style_new();
   if (!style) {
     return 0;
   }
+  GnmStyle const *base = sheet_style_get(sheet, c0, r0);
   if (command == 500) {
     gnm_style_set_font_bold(style, !bold);
   } else if (command == 501) {
     gnm_style_set_font_italic(style, !italic);
+  } else if (command == 502) {
+    gnm_style_set_font_uline(style, underline ? UNDERLINE_NONE : UNDERLINE_SINGLE);
   } else if (command >= 510 && command <= 512) {
     static const int alignments[3] = {2, 8, 4};
     gnm_style_set_align_h(style, (GnmHAlign)alignments[command - 510]);
+  } else if (command == 515 || command == 516) {
+    int next = gnm_style_get_indent(base) + (command == 515 ? -1 : 1);
+    gnm_style_set_indent(style, CLAMP(next, 0, 15));
+    gnm_style_set_align_h(style, GNM_HALIGN_LEFT);
+  } else if (command == 517) {
+    gnm_style_set_wrap_text(style, !gnm_style_get_wrap_text(base));
+  } else if (command == 518) {
+    gnm_style_set_align_h(style, align == GNM_HALIGN_CENTER_ACROSS_SELECTION
+                                     ? GNM_HALIGN_GENERAL
+                                     : GNM_HALIGN_CENTER_ACROSS_SELECTION);
+  } else if (command == 527 || command == 528) {
+    GOFormat const *old = gnm_style_get_format(base);
+    if (go_format_is_general(old)) {
+      gnm_style_set_format_text(style, command == 527 ? "0.0" : "0");
+    } else {
+      GOFormat *next =
+          command == 527 ? go_format_inc_precision(old) : go_format_dec_precision(old);
+      if (!next) {
+        gnm_style_unref(style);
+        return 0;
+      }
+      gnm_style_set_format(style, next);
+      go_format_unref(next);
+    }
+  } else if (command >= 570 && command <= 575) {
+    for (int side = 0; side < 4; side++) {
+      if (command <= 571 || command == 572 + side) {
+        GnmBorder *border =
+            command == 570
+                ? NULL
+                : gnm_style_border_fetch(GNM_STYLE_BORDER_THIN,
+                                         gnm_color_new_go(0x243449ff),
+                                         side < 2 ? GNM_STYLE_BORDER_HORIZONTAL
+                                                  : GNM_STYLE_BORDER_VERTICAL);
+        gnm_style_set_border(style, (GnmStyleElement)(MSTYLE_BORDER_TOP + side),
+                             border);
+      }
+    }
+  } else if (command >= 580 && command <= 582) {
+    static const GnmVAlign values[] = {GNM_VALIGN_TOP, GNM_VALIGN_CENTER,
+                                       GNM_VALIGN_BOTTOM};
+    gnm_style_set_align_v(style, values[command - 580]);
+  } else if (command == 583 || command == 584) {
+    GOFontScript target = command == 583 ? GO_FONT_SCRIPT_SUPER : GO_FONT_SCRIPT_SUB;
+    gnm_style_set_font_script(style, gnm_style_get_font_script(base) == target
+                                         ? GO_FONT_SCRIPT_STANDARD
+                                         : target);
   } else if (command == 503 || command == 504) {
     double next = size < 6 ? 10 : size;
     next += command == 503 ? 2.0 : -2.0;
@@ -2134,6 +2219,9 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
     static const char *const formats[5] = {"General", "0.00", "$#,##0.00", "0.00%",
                                            "yyyy-mm-dd"};
     gnm_style_set_format_text(style, formats[command - 520]);
+  } else if (command == 525 || command == 526) {
+    gnm_style_set_format_text(style,
+                              command == 525 ? "#,##0.00" : "yyyy-mm-dd hh:mm:ss");
   } else if (command >= 550 && command <= 552) {
     static const char *const fonts[3] = {"Noto Sans", "Noto Serif", "DejaVu Sans Mono"};
     gnm_style_set_font_name(style, fonts[command - 550]);
@@ -2153,6 +2241,8 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
   range.end.row = r1;
   range.end.col = c1;
   sheet_style_apply_range(sheet, &range, style);
+  /* Number formats render lazily; drop the old rendered text. */
+  sheet_range_unrender(sheet, &range);
   invalidate_chart_cache(book);
   mark_changed(book);
   return 1;
@@ -2751,22 +2841,24 @@ static ZxValue method_cell_style(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   int row = (int)zx_check_number(args, count, 2, "cellStyle");
   int column = (int)zx_check_number(args, count, 3, "cellStyle");
   guint32 bg = 0, fg = 0;
-  int has_bg = 0, has_fg = 0, bold = 0, italic = 0, align = 0, wrap = 0;
+  int has_bg = 0, has_fg = 0, bold = 0, italic = 0, underline = 0, align = 0, wrap = 0;
   double size = 10;
   char name[128] = {0};
   guint32 borders[4] = {0, 0, 0, 0};
   int widths[4] = {0, 0, 0, 0};
   if (!book_cell_style(book, sheet, row, column, &bg, &fg, &has_bg, &has_fg, &bold,
-                       &italic, &align, &wrap, &size, name, sizeof name, borders,
-                       widths)) {
+                       &italic, &underline, &align, &wrap, &size, name, sizeof name,
+                       borders, widths)) {
     return zx_null();
   }
+  GnmStyle const *base = sheet_style_get(book_sheet(book, sheet), column, row);
   ZxValue keys[] = {zx_utf8(r, "bgRgba"),
                     zx_utf8(r, "fgRgba"),
                     zx_utf8(r, "hasBg"),
                     zx_utf8(r, "hasFg"),
                     zx_utf8(r, "bold"),
                     zx_utf8(r, "italic"),
+                    zx_utf8(r, "underline"),
                     zx_utf8(r, "alignH"),
                     zx_utf8(r, "wrap"),
                     zx_utf8(r, "fontSize"),
@@ -2778,15 +2870,33 @@ static ZxValue method_cell_style(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                     zx_utf8(r, "borderTopWidth"),
                     zx_utf8(r, "borderBottomWidth"),
                     zx_utf8(r, "borderLeftWidth"),
-                    zx_utf8(r, "borderRightWidth")};
-  ZxValue values[] = {
-      zx_number(bg),         zx_number(fg),         zx_number(has_bg),
-      zx_number(has_fg),     zx_number(bold),       zx_number(italic),
-      zx_number(align),      zx_number(wrap),       zx_number(size),
-      zx_utf8(r, name),      zx_number(borders[0]), zx_number(borders[1]),
-      zx_number(borders[2]), zx_number(borders[3]), zx_number(widths[0]),
-      zx_number(widths[1]),  zx_number(widths[2]),  zx_number(widths[3])};
-  return zx_object(r, keys, values, 18);
+                    zx_utf8(r, "borderRightWidth"),
+                    zx_utf8(r, "indent"),
+                    zx_utf8(r, "alignV"),
+                    zx_utf8(r, "script")};
+  ZxValue values[] = {zx_number(bg),
+                      zx_number(fg),
+                      zx_number(has_bg),
+                      zx_number(has_fg),
+                      zx_number(bold),
+                      zx_number(italic),
+                      zx_number(underline),
+                      zx_number(align),
+                      zx_number(wrap),
+                      zx_number(size),
+                      zx_utf8(r, name),
+                      zx_number(borders[0]),
+                      zx_number(borders[1]),
+                      zx_number(borders[2]),
+                      zx_number(borders[3]),
+                      zx_number(widths[0]),
+                      zx_number(widths[1]),
+                      zx_number(widths[2]),
+                      zx_number(widths[3]),
+                      zx_number(gnm_style_get_indent(base)),
+                      zx_number(gnm_style_get_align_v(base)),
+                      zx_number(gnm_style_get_font_script(base))};
+  return zx_object(r, keys, values, G_N_ELEMENTS(keys));
 }
 
 static ZxValue method_style_range(ZxRuntime *r, ZxValue fn, const ZxValue *args,
@@ -2838,6 +2948,8 @@ static ZxValue method_sheet_tab_color(ZxRuntime *r, ZxValue fn, const ZxValue *a
                       zx_number(has_fg)};
   return zx_object(r, keys, values, 4);
 }
+
+#include "sheet_objects.h"
 
 static ZxValue method_chart_count(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                   size_t count) {
@@ -3038,6 +3150,8 @@ static ZxValue native_open_build(ZxRuntime *r, GnmBook *book) {
   bind(r, &methods, "styleRange", method_style_range);
   bind(r, &methods, "formatRange", method_format_range);
   bind(r, &methods, "sheetTabColor", method_sheet_tab_color);
+  bind(r, &methods, "getObjects", method_get_objects);
+  bind(r, &methods, "setObjects", method_set_objects);
   bind(r, &methods, "chartCount", method_chart_count);
   bind(r, &methods, "chartBounds", method_chart_bounds);
   bind(r, &methods, "chartPng", method_chart_png);

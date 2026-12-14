@@ -358,10 +358,19 @@ static int apply_format(zx_value look, zx_value first, int command) {
   } else if (command >= 510 && command <= 512) {
     set(look, "alignH", zxv_number(command == 510 ? 2 : command == 511 ? 8 : 4));
   } else if (command == 515 || command == 516) {
+    set(look, "alignH", zxv_number(2));
     int indent = field(first, "indent") + (command == 515 ? -1 : 1);
     set(look, "indent", zxv_number(indent < 0 ? 0 : indent > 15 ? 15 : indent));
   } else if (command == 517) {
     set(look, "wrap", zxv_boolean(!zxv_truth(get(first, "wrap"))));
+  } else if (command == 518) {
+    set(look, "alignH", zxv_number(field(first, "alignH") == 64 ? 0 : 64));
+  } else if (command >= 580 && command <= 582) {
+    static const int alignments[] = {1, 4, 2};
+    set(look, "alignV", zxv_number(alignments[command - 580]));
+  } else if (command == 583 || command == 584) {
+    int script = command == 583 ? 1 : -1;
+    set(look, "script", zxv_number(field(first, "script") == script ? 0 : script));
   } else if (command == 527 || command == 528) {
     int format = field(look, "format");
     int digits = format == 520                        ? 0
