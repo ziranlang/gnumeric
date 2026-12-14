@@ -4,6 +4,10 @@
   "license": "BSD-3-Clause",
   "description": "Open and save spreadsheets with the Gnumeric library.",
   "entries": {
+    "document": {
+      "source": "document.c",
+      "kind": "library"
+    },
     "workbook": {
       "source": "workbook.ts",
       "kind": "library"

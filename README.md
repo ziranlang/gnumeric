@@ -44,3 +44,19 @@ with prefix-rewritten .pc files) supplies it through `PKG_CONFIG_PATH`.
   tools that print it instead of writing a file.
 - `restore` keeps the document's kind, so an ODS document keeps its column
   widths after an undo.
+
+## Browser provider
+
+The `document` entry exposes `createDocument(sheets, services)` from portable
+C. It holds sparse cells, styles, geometry, sheet objects, range copies and
+undo snapshots. The editor supplies the CSV and formula module functions
+and host callbacks. The calculation service accepts sheet names and tuples
+of sheet, row, column and editing text. It evaluates them together using the
+built-in Workbook C engine and returns the resulting values in input order.
+Formatting a cell changes its display without replacing its editing text.
+
+`native.json` selects `web.c` and `calculator.c` for Emscripten. Supply the
+built-in engine include directory, a 16 MiB stack and the editor's browser
+host script as in `apps/kryon/workbook/build-web.sh`. The web build needs
+neither GTK nor libspreadsheet. The native `workbook` entry continues to use
+libspreadsheet, including its importers, graph renderer and ODS writer.

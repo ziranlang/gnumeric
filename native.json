@@ -1,5 +1,8 @@
 {
   "register": "zx_gnumeric_register",
+  "web": {
+    "sources": ["web.c", "calculator.c"]
+  },
   "native": {
     "sources": [
       "gnumeric.c"
