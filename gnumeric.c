@@ -6,6 +6,7 @@
 // arrays, charts and print settings through edits, saves and undo.
 
 #include "zx/runtime.h"
+#include "../formula/decimal.h"
 
 #include <cairo.h>
 #include <glib.h>
@@ -861,25 +862,13 @@ static void ods_collect_formats(xmlNode *node, OdsNumberFormat **numbers,
       int integer = ods_integer(number, ODS_NUMBER_NS, "min-integer-digits", 1);
       if (minimum >= 0 && maximum > minimum && integer >= 1) {
         char pattern[96];
-        int length = 0;
         char *grouping = ods_property(number, ODS_NUMBER_NS, "grouping");
-        if (grouping && strcmp(grouping, "true") == 0) {
-          pattern[length++] = '#';
-          pattern[length++] = ',';
-          pattern[length++] = '#';
-          pattern[length++] = '#';
+        bool grouped = grouping && strcmp(grouping, "true") == 0;
+        xmlFree(grouping);
+        if (!formula_decimal_pattern(pattern, sizeof pattern, integer, minimum, maximum,
+                                     grouped)) {
+          return;
         }
-        if (grouping) {
-          xmlFree(grouping);
-        }
-        for (int i = 0; i < integer; i++) {
-          pattern[length++] = '0';
-        }
-        pattern[length++] = '.';
-        for (int i = 0; i < maximum; i++) {
-          pattern[length++] = i < minimum ? '0' : '#';
-        }
-        pattern[length] = 0;
         char *name = ods_property(node, ODS_STYLE_NS, "name");
         GOFormat *format = go_format_new_from_XL(pattern);
         if (name && format) {
@@ -1166,30 +1155,8 @@ static void ods_remember_format(xmlNode *node, Sheet *sheet, int row, int column
   }
   GOFormat const *format = gnm_style_get_format(style);
   const char *pattern = format ? go_format_as_XL(format) : NULL;
-  if (!pattern) {
-    g_free(data);
-    return;
-  }
-  int point = 0;
-  int minimum = 0;
-  int maximum = 0;
-  for (int index = 0; pattern[index]; index++) {
-    char c = pattern[index];
-    if (c == '.' && !point) {
-      point = 1;
-    } else if (c == '0' || c == '#') {
-      if (point) {
-        maximum += 1;
-        if (c == '0') {
-          minimum += 1;
-        }
-      }
-    } else if (c != ',' || point) {
-      g_free(data);
-      return;
-    }
-  }
-  if (!point || maximum <= minimum || maximum > 30) {
+  int minimum, maximum;
+  if (!formula_decimal_places(pattern, 30, &minimum, &maximum) || minimum == maximum) {
     g_free(data);
     return;
   }

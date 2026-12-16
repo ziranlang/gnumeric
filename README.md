@@ -53,7 +53,8 @@ with prefix-rewritten .pc files) supplies it through `PKG_CONFIG_PATH`.
   the module exposes plain success/failure booleans to TypeScript.
 - Native import accepts CSV, ODS, XLSX and Gnumeric XML. The supported save
   paths are CSV, ODS and Gnumeric XML. Saves use a temporary file and rename.
-  The ODS provider repacks archives to preserve number formats.
+  The ODS provider uses `ziran/formula/decimal.h` for required and optional
+  decimal places while repacking the archive.
 - `.csv` files open through Gnumeric's CSV importer. `save` writes the first
   sheet for a `.csv` path, and `csvText()` returns the same CSV as text, for
   tools that print it instead of writing a file.
