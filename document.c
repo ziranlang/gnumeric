@@ -1,6 +1,11 @@
 #include <ziran_value.h>
+#include "../formula/axis.h"
+#include "../formula/reference.h"
 
-enum { MaxColumns = 16384, MaxRows = 16777216, MaxSheets = 64 };
+static zx_value rewrite_sheet, shift_references, relocate, number_text, parse_csv,
+    format_csv;
+
+enum { MaxColumns = FORMULA_MAX_COLUMNS, MaxRows = FORMULA_MAX_ROWS, MaxSheets = 64 };
 
 static zx_value get(zx_value object, const char *name) {
   return zxv_get(object, zxv_string(name));
@@ -65,13 +70,17 @@ static int name_available(zx_value all, zx_value name, int except) {
   return 1;
 }
 
+static zx_value new_sheet(zx_value name) {
+  return zxv_record("name", name, "visible", zxv_boolean(1), "cells", zxv_object(),
+                    "hidden", zxv_object());
+}
+
 static zx_value add_sheet(zx_value book, zx_value args) {
   zx_value name = at(args, 0), all = sheets(book);
   if (zxv_length(all) >= MaxSheets || !name_available(all, name, -1)) {
     return zxv_boolean(0);
   }
-  push(all, zxv_record("name", name, "visible", zxv_boolean(1), "cells", zxv_object(),
-                       "hidden", zxv_object()));
+  push(all, new_sheet(name));
   return zxv_boolean(1);
 }
 
@@ -117,48 +126,14 @@ static zx_value set_tab_color(zx_value book, zx_value args) {
   return zxv_boolean(1);
 }
 
-// Rewrite only parsed references to the target. Keep string literals, range
-// endpoints and absolute markers intact, even when a name contains a quote.
-static void rewrite_sheet_refs(zx_value book, int target, zx_value prefix) {
-  zx_value all = sheets(book), old_names = names(book);
+static void rewrite_sheet_refs(zx_value book, int target, zx_value name) {
+  zx_value all = sheets(book), previous = get(at(all, target), "name");
   for (int i = 0; i < zxv_length(all); i++) {
     zx_value cells = get(at(all, i), "cells"), keys = zxv_keys(cells);
     for (int k = 0; k < zxv_length(keys); k++) {
       zx_value item = zxv_get(cells, at(keys, k));
-      if (!zxv_truth(item)) {
-        continue;
-      }
-      zx_value source = get(item, "text");
-      if (zxv_char_code(source, 0) != '=') {
-        continue;
-      }
-      zx_value result = zxv_string("");
-      int from = 0, pos = 1;
-      while (pos < zxv_length(source)) {
-        zx_value ref = zxv_call3(service(book, "findReference"), source,
-                                 zxv_number(pos), old_names);
-        if (!zxv_truth(ref)) {
-          break;
-        }
-        pos = field(ref, "end");
-        if (field(ref, "sheet") != target) {
-          continue;
-        }
-        result = zxv_concat(
-            result, zxv_method2(source, "slice", zxv_number(from), get(ref, "start")));
-        from = pos;
-        if (zxv_truth(prefix)) {
-          while (from > field(ref, "start") && zxv_char_code(source, from - 1) != '!') {
-            from--;
-          }
-          result = zxv_concat(result, prefix);
-        } else {
-          result = zxv_concat(result, zxv_string("#REF!"));
-        }
-      }
-      if (from) {
-        set(item, "text",
-            zxv_concat(result, zxv_method1(source, "slice", zxv_number(from))));
+      if (zxv_truth(item) && zxv_char_code(get(item, "text"), 0) == '=') {
+        set(item, "text", zxv_call3(rewrite_sheet, get(item, "text"), previous, name));
       }
     }
   }
@@ -170,7 +145,7 @@ static zx_value rename_sheet(zx_value book, zx_value args) {
   if (!zxv_truth(page(book, args)) || !name_available(sheets(book), name, index)) {
     return zxv_boolean(0);
   }
-  rewrite_sheet_refs(book, index, zxv_call1(service(book, "sheetPrefix"), name));
+  rewrite_sheet_refs(book, index, name);
   set(page(book, args), "name", name);
   return zxv_boolean(1);
 }
@@ -404,7 +379,7 @@ static zx_value display(zx_value book, zx_value args) {
   if (zxv_truth(look) && field(look, "format") > 520) {
     return zxv_call2(service(book, "formatNumber"), value, look);
   }
-  return zxv_call1(service(book, "numberText"), value);
+  return zxv_call1(number_text, value);
 }
 
 static zx_value constant(zx_value value, zx_value args) {
@@ -628,8 +603,7 @@ static zx_value paste_range(zx_value book, zx_value args) {
       zx_value source = get(item, "text");
       if (zxv_char_code(source, 0) == '=') {
         set(item, "text",
-            zxv_call3(service(book, "relocate"), source,
-                      zxv_number(top - field(clipboard, "top")),
+            zxv_call3(relocate, source, zxv_number(top - field(clipboard, "top")),
                       zxv_number(left - field(clipboard, "left"))));
       }
       set(item, "row", zxv_number(row));
@@ -638,87 +612,6 @@ static zx_value paste_range(zx_value book, zx_value args) {
     zxv_set(cells, key(row, column), item);
   }
   return zxv_boolean(1);
-}
-
-static int shift(int index, int start, int count) {
-  if (index < start) {
-    return index;
-  }
-  return index + count < start ? -1 : index + count;
-}
-
-// Insertion and deletion move absolute addresses as well as relative ones.
-// A partially deleted range retains the portion on the surviving side.
-static zx_value shifted_formula(zx_value book, zx_value source, zx_value sheet_names,
-                                int home, zx_value args) {
-  int from = 1, target = integer(args, 0), start = integer(args, 1),
-      count = integer(args, 2);
-  int vertical = zxv_truth(at(args, 3));
-  if (!zxv_truth(at(args, 4))) {
-    count = -count;
-  }
-  zx_value result = zxv_string("=");
-  while (from < zxv_length(source)) {
-    zx_value ref = zxv_call3(service(book, "findReference"), source, zxv_number(from),
-                             sheet_names);
-    if (!zxv_truth(ref)) {
-      break;
-    }
-    int sheet = field(ref, "sheet"), end = field(ref, "end");
-    if (sheet != target && !(sheet == -1 && home == target)) {
-      result = zxv_concat(
-          result, zxv_method2(source, "slice", zxv_number(from), zxv_number(end)));
-      from = end;
-      continue;
-    }
-    int first = field(ref, vertical ? "firstRow" : "firstColumn");
-    int last = field(ref, vertical ? "lastRow" : "lastColumn");
-    int low = shift(first, start, count), high = shift(last, start, count);
-    if (low == -1 && high == -1) {
-      result = zxv_concat(
-          result, zxv_method2(source, "slice", zxv_number(from), get(ref, "start")));
-      result = zxv_concat(result, zxv_string("#REF!"));
-    } else {
-      int corner = end;
-      while (corner > field(ref, "start") && zxv_char_code(source, corner - 1) != '!') {
-        corner--;
-      }
-      int second = 0;
-      for (int pos = corner; pos < end;) {
-        int code = (int)zxv_char_code(source, pos);
-        if (code == ':') {
-          second = 1;
-        }
-        int digit = code >= '0' && code <= '9';
-        if (code == '$' || code == ':' || vertical != digit) {
-          pos++;
-          continue;
-        }
-        result = zxv_concat(
-            result, zxv_method2(source, "slice", zxv_number(from), zxv_number(pos)));
-        int next = second ? high : low;
-        if (next == -1) {
-          next = second ? start - 1 : start;
-        }
-        zx_value part = vertical
-                            ? zxv_to_string(zxv_number(next + 1))
-                            : zxv_call1(service(book, "columnName"), zxv_number(next));
-        result = zxv_concat(result, part);
-        while (pos < end) {
-          code = (int)zxv_char_code(source, pos);
-          if (code == ':' || code == '$' || vertical != (code >= '0' && code <= '9')) {
-            break;
-          }
-          pos++;
-        }
-        from = pos;
-      }
-      result = zxv_concat(
-          result, zxv_method2(source, "slice", zxv_number(from), zxv_number(end)));
-    }
-    from = end;
-  }
-  return zxv_concat(result, zxv_method1(source, "slice", zxv_number(from)));
 }
 
 static void shift_map(zx_value sheet, const char *name, int start, int count) {
@@ -733,7 +626,7 @@ static void shift_map(zx_value sheet, const char *name, int start, int count) {
     for (int digit = 0; digit < zxv_length(label); digit++) {
       position = position * 10 + (int)zxv_char_code(label, digit) - '0';
     }
-    int next = shift(position, start, count);
+    int next = formula_shift_index(position, start, count);
     if (next >= 0) {
       zxv_set(result, zxv_number(next), zxv_get(entries, label));
     }
@@ -754,13 +647,12 @@ static void shift_ranges(zx_value sheet, int vertical, int start, int count,
   const char *last = vertical ? "endRow" : (objects ? "endColumn" : "endCol");
   for (int index = 0; index < zxv_length(ranges); index++) {
     zx_value range = at(ranges, index);
-    int low = shift(field(range, first), start, count),
-        high = shift(field(range, last), start, count);
-    if (low == -1 && high == -1) {
+    int low = field(range, first), high = field(range, last);
+    if (!formula_shift_interval(&low, &high, start, count)) {
       continue;
     }
-    set(range, first, zxv_number(low == -1 ? start : low));
-    set(range, last, zxv_number(high == -1 ? start - 1 : high));
+    set(range, first, zxv_number(low));
+    set(range, last, zxv_number(high));
     if (objects || field(range, "startRow") != field(range, "endRow") ||
         field(range, "startCol") != field(range, "endCol")) {
       push(result, range);
@@ -770,13 +662,22 @@ static void shift_ranges(zx_value sheet, int vertical, int start, int count,
 }
 
 static zx_value edit_structure(zx_value book, zx_value args) {
-  zx_value all = clone(sheets(book)), sheet_names = names(book);
+  zx_value all = clone(sheets(book));
   int target = integer(args, 0), start = integer(args, 1), count = integer(args, 2);
   int vertical = zxv_truth(at(args, 3));
+  int limit = vertical ? MaxRows : MaxColumns;
+  if (target < 0 || target >= zxv_length(all) || start < 0 || start >= limit ||
+      count < 1 || count > limit - start) {
+    return zxv_boolean(0);
+  }
   if (!zxv_truth(at(args, 4))) {
     count = -count;
   }
+  zx_value target_name = get(at(all, target), "name");
   for (int index = 0; index < zxv_length(all); index++) {
+    zx_value edit =
+        zxv_record("local", zxv_boolean(index == target), "rows", zxv_boolean(vertical),
+                   "start", zxv_number(start), "count", zxv_number(count));
     zx_value sheet = at(all, index), cells = get(sheet, "cells"),
              keys = zxv_keys(cells), moved = zxv_object();
     for (int pos = 0; pos < zxv_length(keys); pos++) {
@@ -786,7 +687,7 @@ static zx_value edit_structure(zx_value book, zx_value args) {
       }
       if (index == target) {
         const char *dimension = vertical ? "row" : "column";
-        int next = shift(field(item, dimension), start, count);
+        int next = formula_shift_index(field(item, dimension), start, count);
         if (next < 0) {
           continue;
         }
@@ -797,7 +698,7 @@ static zx_value edit_structure(zx_value book, zx_value args) {
       }
       zx_value source = get(item, "text");
       if (zxv_char_code(source, 0) == '=') {
-        set(item, "text", shifted_formula(book, source, sheet_names, index, args));
+        set(item, "text", zxv_call3(shift_references, source, target_name, edit));
       }
       zxv_set(moved, key(field(item, "row"), field(item, "column")), item);
     }
@@ -848,7 +749,7 @@ static zx_value csv(zx_value book, zx_value args) {
     }
     push(table, line);
   }
-  return zxv_call2(service(book, "format"), table, zxv_string(","));
+  return zxv_call2(format_csv, table, zxv_string(","));
 }
 
 static void resolve_shared(zx_value book) {
@@ -860,8 +761,8 @@ static void resolve_shared(zx_value book) {
       if (zxv_truth(item) && zxv_truth(get(item, "shared"))) {
         zx_value origin = get(item, "shared");
         set(item, "text",
-            zxv_call3(service(book, "relocate"), get(origin, "text"),
-                      get(origin, "rows"), get(origin, "columns")));
+            zxv_call3(relocate, get(origin, "text"), get(origin, "rows"),
+                      get(origin, "columns")));
         set(item, "shared", zxv_undefined());
       }
     }
@@ -928,7 +829,37 @@ static zx_value document(zx_value initial, zx_value services) {
   return result;
 }
 
+/* Import editing text once and evaluate the populated sheet as a batch. */
+static zx_value csv_document(zx_value source, zx_value services) {
+  zx_value table = zxv_call2(parse_csv, source, zxv_string(","));
+  zx_value sheet = new_sheet(zxv_string("Sheet1"));
+  if (zxv_length(table) > MaxRows) {
+    zxv_throw(zxv_string("CSV exceeds the sheet row limit"));
+  }
+  for (int row = 0; row < zxv_length(table); row++) {
+    zx_value fields = at(table, row);
+    if (zxv_length(fields) > MaxColumns) {
+      zxv_throw(zxv_string("CSV exceeds the sheet column limit"));
+    }
+    for (int column = 0; column < zxv_length(fields); column++) {
+      zx_value value = at(fields, column);
+      if (zxv_length(value)) {
+        set(cell(sheet, row, column, 1), "text", value);
+      }
+    }
+  }
+  return document(zxv_list(sheet), services);
+}
+
 static void zx_module_init(void) {
+  rewrite_sheet = zxv_import("../formula/reference.c", "rewriteSheet");
+  shift_references = zxv_import("../formula/reference.c", "shiftReferences");
+  relocate = zxv_import("../formula/reference.c", "relocate");
+  number_text = zxv_import("../formula/number.c", "zx_formula_number_text");
+  parse_csv = zxv_import("../csv/csv.c", "zx_csv_parse");
+  format_csv = zxv_import("../csv/csv.c", "zx_csv_format");
+  zxv_export("createCsvDocument", zxv_callback(csv_document),
+             "(source: string, services: unknown) => unknown");
   zxv_export("createDocument", zxv_callback(document),
              "(sheets: unknown[], services: unknown) => unknown");
 }

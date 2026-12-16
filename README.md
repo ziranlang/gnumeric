@@ -21,8 +21,9 @@ preview or print dialog. The `cell` command works without a display.
 copy after the source, and `moveSheet` takes the final zero-based index.
 `deleteSheet` and `setSheetVisible` require another visible sheet before
 removing or hiding a tab. `setSheetTabColor` accepts an RRGGBBAA number or
-zero to clear the color. The browser document uses `findReference` and
-`sheetPrefix` from the formula module when rewriting cell references.
+zero to clear the color. The portable document uses `rewriteSheet` for renames
+and deletions, `shiftReferences` for structural edits and `relocate` when
+copying a formula. A reversed range keeps its original direction.
 
 ## Editing text versus display text
 
@@ -50,8 +51,9 @@ with prefix-rewritten .pc files) supplies it through `PKG_CONFIG_PATH`.
   where `sheet_insert_rows`, `sheet_delete_rows`, `sheet_insert_cols`,
   `sheet_delete_cols` and `clipboard_paste_region` report success as FALSE;
   the module exposes plain success/failure booleans to TypeScript.
-- Saves are atomic (temporary file plus rename). `.ods` archives are
-  repacked with the original number formats preserved.
+- Native import accepts CSV, ODS, XLSX and Gnumeric XML. The supported save
+  paths are CSV, ODS and Gnumeric XML. Saves use a temporary file and rename.
+  The ODS provider repacks archives to preserve number formats.
 - `.csv` files open through Gnumeric's CSV importer. `save` writes the first
   sheet for a `.csv` path, and `csvText()` returns the same CSV as text, for
   tools that print it instead of writing a file.
@@ -60,16 +62,22 @@ with prefix-rewritten .pc files) supplies it through `PKG_CONFIG_PATH`.
 
 ## Browser provider
 
-The `document` entry exposes `createDocument(sheets, services)` from portable
-C. It holds sparse cells, styles, geometry, sheet objects, range copies and
-undo snapshots. The editor supplies the CSV and formula module functions
-and host callbacks. The calculation service accepts sheet names and tuples
+The portable `document` entry exposes `createDocument(sheets, services)` and
+`createCsvDocument(source, services)`. The latter parses comma-delimited text
+with `ziran/csv`, stores nonempty editing text and evaluates the populated sheet
+once. It rejects input beyond the sheet limits. `csvText()` formats the first
+sheet through the same module. The document owns sparse cells, styles, geometry,
+sheet objects, range copies and undo snapshots. It imports `ziran/formula`
+directly for references and general number text.
+
+The host supplies `calculate(names, cells)`, `formatNumber(value, look)` and
+`save(name, sheets)`. The calculation service accepts sheet names and tuples
 of sheet, row, column and editing text. It evaluates them together using the
 built-in Workbook C engine and returns the resulting values in input order.
 Formatting a cell changes its display without replacing its editing text.
 
 `native.json` selects `web.c` and `calculator.c` for Emscripten. Supply the
 built-in engine include directory, a 16 MiB stack and the editor's browser
-host script as in `apps/kryon/workbook/build-web.sh`. The web build needs
+host script as in `kryon/workbook/build-web.sh`. The web build needs
 neither GTK nor libspreadsheet. The native `workbook` entry continues to use
 libspreadsheet, including its importers, graph renderer and ODS writer.
