@@ -2958,13 +2958,13 @@ static ZxValue method_cell_style(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                     zx_utf8(r, "script")};
   ZxValue values[] = {zx_number(bg),
                       zx_number(fg),
-                      zx_number(has_bg),
-                      zx_number(has_fg),
-                      zx_number(bold),
-                      zx_number(italic),
-                      zx_number(underline),
+                      zx_boolean(has_bg != 0),
+                      zx_boolean(has_fg != 0),
+                      zx_boolean(bold != 0),
+                      zx_boolean(italic != 0),
+                      zx_boolean(underline != 0),
                       zx_number(align),
-                      zx_number(wrap),
+                      zx_boolean(wrap != 0),
                       zx_number(size),
                       zx_utf8(r, name),
                       zx_number(borders[0]),
@@ -3026,8 +3026,8 @@ static ZxValue method_sheet_tab_color(ZxRuntime *r, ZxValue fn, const ZxValue *a
   }
   ZxValue keys[] = {zx_utf8(r, "bgRgba"), zx_utf8(r, "fgRgba"), zx_utf8(r, "hasBg"),
                     zx_utf8(r, "hasFg")};
-  ZxValue values[] = {zx_number(bg), zx_number(fg), zx_number(has_bg),
-                      zx_number(has_fg)};
+  ZxValue values[] = {zx_number(bg), zx_number(fg), zx_boolean(has_bg != 0),
+                      zx_boolean(has_fg != 0)};
   return zx_object(r, keys, values, 4);
 }
 
