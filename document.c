@@ -858,8 +858,6 @@ static void zx_module_init(void) {
   number_text = zxv_import("../formula/number.c", "zx_formula_number_text");
   parse_csv = zxv_import("../csv/csv.c", "zx_csv_parse");
   format_csv = zxv_import("../csv/csv.c", "zx_csv_format");
-  zxv_export("createCsvDocument", zxv_callback(csv_document),
-             "(source: string, services: unknown) => unknown");
-  zxv_export("createDocument", zxv_callback(document),
-             "(sheets: unknown[], services: unknown) => unknown");
+  zxv_export("createCsvDocument", zxv_callback(csv_document));
+  zxv_export("createDocument", zxv_callback(document));
 }
