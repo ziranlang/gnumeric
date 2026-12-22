@@ -852,6 +852,10 @@ static zx_value csv_document(zx_value source, zx_value services) {
 }
 
 static void zx_module_init(void) {
+  zxv_type_source("export declare const createCsvDocument: (source: string, services: "
+                  "unknown) => unknown;\n"
+                  "export declare const createDocument: (sheets: unknown[], services: "
+                  "unknown) => unknown;\n");
   rewrite_sheet = zxv_import("../formula/reference.c", "rewriteSheet");
   shift_references = zxv_import("../formula/reference.c", "shiftReferences");
   relocate = zxv_import("../formula/reference.c", "relocate");
