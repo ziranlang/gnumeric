@@ -21,6 +21,7 @@
     "native": "native.json",
     "service": "workbook-files/service.json",
     "include": [
+      "sheet_objects.h",
       "workbook-files/"
     ]
   },
