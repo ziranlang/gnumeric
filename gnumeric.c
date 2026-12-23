@@ -28,6 +28,7 @@
 #include <clipboard.h>
 #include <colrow.h>
 #include <expr.h>
+#include <expr-impl.h>
 #include <func.h>
 #include <gnm-format.h>
 #include <gnm-plugin.h>
@@ -580,6 +581,20 @@ static void ods_trim(xmlNode *node) {
   }
   for (xmlNode *child = node->children; child;) {
     xmlNode *next = child->next;
+    /* Gnumeric writes an unset print area as a broken named expression. */
+    if (ods_is(child, "named-expression")) {
+      xmlChar *name = xmlGetNsProp(child, BAD_CAST "name", BAD_CAST ODS_TABLE_NS);
+      xmlChar *expr = xmlGetNsProp(child, BAD_CAST "expression", BAD_CAST ODS_TABLE_NS);
+      int unset = xmlStrEqual(name, BAD_CAST "Print_Area") &&
+                  xmlStrEqual(expr, BAD_CAST "of:=#REF!");
+      xmlFree(name);
+      xmlFree(expr);
+      if (unset) {
+        ods_drop(child);
+        child = next;
+        continue;
+      }
+    }
     ods_trim(child);
     child = next;
   }
@@ -1755,11 +1770,93 @@ static int book_set_cell(GnmBook *book, int index, int row, int column,
   return book_refresh_cell_change(book, index);
 }
 
+/* Resolve direct SUM inputs before relocation loses the distinction between
+   a deleted reference and an existing error. Let Gnumeric clip partial ranges. */
+typedef struct {
+  Sheet *sheet;
+  int at, count, rows;
+  GnmEvalPos pos;
+} SumDeletion;
+
+static int deleted_input(const GnmExpr *arg, const SumDeletion *edit) {
+  if (GNM_EXPR_GET_OPER(arg) != GNM_EXPR_OP_CELLREF &&
+      GNM_EXPR_GET_OPER(arg) != GNM_EXPR_OP_CONSTANT) {
+    return 0;
+  }
+  GnmValue *value = gnm_expr_get_range(arg);
+  if (!value) {
+    return 0;
+  }
+  Sheet *first, *last;
+  GnmRange range;
+  gnm_rangeref_normalize(&value->v_range.cell, &edit->pos, &first, &last, &range);
+  value_release(value);
+  int low = edit->rows ? range.start.row : range.start.col;
+  int high = edit->rows ? range.end.row : range.end.col;
+  return first == edit->sheet && last == edit->sheet && low >= edit->at &&
+         high - edit->at < edit->count;
+}
+
+static const GnmExpr *adjust_sum(const GnmExpr *expr, GnmExprWalk *walk) {
+  if (GNM_EXPR_GET_OPER(expr) != GNM_EXPR_OP_FUNCALL ||
+      g_ascii_strcasecmp(gnm_func_get_name(expr->func.func, FALSE), "sum")) {
+    return NULL;
+  }
+  for (int i = 0; i < expr->func.argc; ++i) {
+    if (!deleted_input(expr->func.argv[i], walk->user)) {
+      continue;
+    }
+    GnmExprList *args = NULL;
+    for (int j = expr->func.argc - 1; j >= 0; --j) {
+      const GnmExpr *arg = expr->func.argv[j];
+      const GnmExpr *next = deleted_input(arg, walk->user)
+                                ? gnm_expr_new_constant(value_new_int(0))
+                                : gnm_expr_walk(arg, adjust_sum, walk->user);
+      args = gnm_expr_list_prepend(args, next ? next : gnm_expr_copy(arg));
+    }
+    return gnm_expr_new_funcall(expr->func.func, args);
+  }
+  return NULL;
+}
+
+typedef struct {
+  GnmCell *cell;
+  const GnmExprTop *original;
+} SumUndo;
+
+static void prepare_sums(GnmBook *book, SumDeletion *edit, GArray *undo) {
+  for (int index = 0; index < book->sheet_count; ++index) {
+    GPtrArray *cells = sheet_cells(book_sheet(book, index), NULL);
+    for (guint i = 0; i < cells->len; ++i) {
+      GnmCell *cell = g_ptr_array_index(cells, i);
+      if (!gnm_cell_has_expr(cell) || gnm_cell_is_array(cell)) {
+        continue;
+      }
+      eval_pos_init_cell(&edit->pos, cell);
+      const GnmExpr *next = gnm_expr_walk(cell->base.texpr->expr, adjust_sum, edit);
+      if (next) {
+        SumUndo saved = {cell, gnm_expr_top_ref(cell->base.texpr)};
+        g_array_append_val(undo, saved);
+        const GnmExprTop *top = gnm_expr_top_new(next);
+        sheet_cell_set_expr(cell, top);
+        gnm_expr_top_unref(top);
+      }
+    }
+    g_ptr_array_free(cells, TRUE);
+  }
+}
+
 static int book_edit_structure(GnmBook *book, int index, int at, int count, int rows,
                                int insert) {
   Sheet *sheet = book_sheet(book, index);
   if (!sheet || at < 0 || count < 1) {
     return 0;
+  }
+  GArray *undo = NULL;
+  if (!insert) {
+    SumDeletion edit = {.sheet = sheet, .at = at, .count = count, .rows = rows};
+    undo = g_array_new(FALSE, FALSE, sizeof(SumUndo));
+    prepare_sums(book, &edit, undo);
   }
   /* libspreadsheet 1.12 returns FALSE for these shifts on success, TRUE
      on failure; mirror the legacy mapping instead of the header docs. */
@@ -1776,6 +1873,16 @@ static int book_edit_structure(GnmBook *book, int index, int at, int count, int 
     } else {
       result = sheet_delete_cols(sheet, at, count, NULL, gnm_context);
     }
+  }
+  if (undo) {
+    for (guint i = 0; i < undo->len; ++i) {
+      SumUndo saved = g_array_index(undo, SumUndo, i);
+      if (result) {
+        sheet_cell_set_expr(saved.cell, saved.original);
+      }
+      gnm_expr_top_unref(saved.original);
+    }
+    g_array_free(undo, TRUE);
   }
   if (result) {
     return 0;
