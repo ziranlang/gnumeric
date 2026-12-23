@@ -7,6 +7,7 @@
 
 #include "zx/runtime.h"
 #include "../formula/decimal.h"
+#include "../formula/axis.h"
 
 #include <cairo.h>
 #include <glib.h>
@@ -1770,15 +1771,15 @@ static int book_set_cell(GnmBook *book, int index, int row, int column,
   return book_refresh_cell_change(book, index);
 }
 
-/* Resolve direct SUM inputs before relocation loses the distinction between
+/* Resolve direct inputs before relocation loses the distinction between
    a deleted reference and an existing error. Let Gnumeric clip partial ranges. */
 typedef struct {
   Sheet *sheet;
   int at, count, rows;
   GnmEvalPos pos;
-} SumDeletion;
+} FormulaDeletion;
 
-static int deleted_input(const GnmExpr *arg, const SumDeletion *edit) {
+static int deleted_input(const GnmExpr *arg, const FormulaDeletion *edit) {
   if (GNM_EXPR_GET_OPER(arg) != GNM_EXPR_OP_CELLREF &&
       GNM_EXPR_GET_OPER(arg) != GNM_EXPR_OP_CONSTANT) {
     return 0;
@@ -1797,9 +1798,36 @@ static int deleted_input(const GnmExpr *arg, const SumDeletion *edit) {
          high - edit->at < edit->count;
 }
 
-static const GnmExpr *adjust_sum(const GnmExpr *expr, GnmExprWalk *walk) {
-  if (GNM_EXPR_GET_OPER(expr) != GNM_EXPR_OP_FUNCALL ||
-      g_ascii_strcasecmp(gnm_func_get_name(expr->func.func, FALSE), "sum")) {
+static const GnmExpr *adjust_inputs(const GnmExpr *expr, GnmExprWalk *walk);
+
+static const GnmExpr *empty_operand(GnmExprOp op) {
+  return gnm_expr_new_constant(op == GNM_EXPR_OP_CAT ? value_new_string("")
+                                                     : value_new_int(0));
+}
+
+static const GnmExpr *adjust_child(const GnmExpr *child, GnmExprWalk *walk) {
+  const GnmExpr *next = gnm_expr_walk(child, adjust_inputs, walk->user);
+  return next ? next : gnm_expr_copy(child);
+}
+
+static const GnmExpr *adjust_inputs(const GnmExpr *expr, GnmExprWalk *walk) {
+  GnmExprOp op = GNM_EXPR_GET_OPER(expr);
+  if (op == GNM_EXPR_OP_ADD || op == GNM_EXPR_OP_SUB || op == GNM_EXPR_OP_CAT) {
+    const GnmExpr *a = expr->binary.value_a, *b = expr->binary.value_b;
+    int left = deleted_input(a, walk->user), right = deleted_input(b, walk->user);
+    if (!left && !right) {
+      return NULL;
+    }
+    const GnmExpr *lhs = left ? empty_operand(op) : adjust_child(a, walk);
+    const GnmExpr *rhs = right ? empty_operand(op) : adjust_child(b, walk);
+    return gnm_expr_new_binary(lhs, op, rhs);
+  }
+  if (op != GNM_EXPR_OP_FUNCALL) {
+    return NULL;
+  }
+  enum FormulaInput kind =
+      formula_input_kind(gnm_func_get_name(expr->func.func, FALSE));
+  if (kind == REQUIRED_INPUT) {
     return NULL;
   }
   for (int i = 0; i < expr->func.argc; ++i) {
@@ -1809,10 +1837,15 @@ static const GnmExpr *adjust_sum(const GnmExpr *expr, GnmExprWalk *walk) {
     GnmExprList *args = NULL;
     for (int j = expr->func.argc - 1; j >= 0; --j) {
       const GnmExpr *arg = expr->func.argv[j];
-      const GnmExpr *next = deleted_input(arg, walk->user)
-                                ? gnm_expr_new_constant(value_new_int(0))
-                                : gnm_expr_walk(arg, adjust_sum, walk->user);
-      args = gnm_expr_list_prepend(args, next ? next : gnm_expr_copy(arg));
+      if (!deleted_input(arg, walk->user)) {
+        args = gnm_expr_list_prepend(args, adjust_child(arg, walk));
+      } else if (kind == SUM_INPUT) {
+        args = gnm_expr_list_prepend(args, gnm_expr_new_constant(value_new_int(0)));
+      }
+    }
+    if (!args && kind == LIST_INPUT) {
+      /* Keep the missing-data error when no observation survives. */
+      args = gnm_expr_list_prepend(args, gnm_expr_copy(expr->func.argv[0]));
     }
     return gnm_expr_new_funcall(expr->func.func, args);
   }
@@ -1822,9 +1855,9 @@ static const GnmExpr *adjust_sum(const GnmExpr *expr, GnmExprWalk *walk) {
 typedef struct {
   GnmCell *cell;
   const GnmExprTop *original;
-} SumUndo;
+} FormulaUndo;
 
-static void prepare_sums(GnmBook *book, SumDeletion *edit, GArray *undo) {
+static void prepare_formulas(GnmBook *book, FormulaDeletion *edit, GArray *undo) {
   for (int index = 0; index < book->sheet_count; ++index) {
     GPtrArray *cells = sheet_cells(book_sheet(book, index), NULL);
     for (guint i = 0; i < cells->len; ++i) {
@@ -1833,9 +1866,9 @@ static void prepare_sums(GnmBook *book, SumDeletion *edit, GArray *undo) {
         continue;
       }
       eval_pos_init_cell(&edit->pos, cell);
-      const GnmExpr *next = gnm_expr_walk(cell->base.texpr->expr, adjust_sum, edit);
+      const GnmExpr *next = gnm_expr_walk(cell->base.texpr->expr, adjust_inputs, edit);
       if (next) {
-        SumUndo saved = {cell, gnm_expr_top_ref(cell->base.texpr)};
+        FormulaUndo saved = {cell, gnm_expr_top_ref(cell->base.texpr)};
         g_array_append_val(undo, saved);
         const GnmExprTop *top = gnm_expr_top_new(next);
         sheet_cell_set_expr(cell, top);
@@ -1854,9 +1887,9 @@ static int book_edit_structure(GnmBook *book, int index, int at, int count, int 
   }
   GArray *undo = NULL;
   if (!insert) {
-    SumDeletion edit = {.sheet = sheet, .at = at, .count = count, .rows = rows};
-    undo = g_array_new(FALSE, FALSE, sizeof(SumUndo));
-    prepare_sums(book, &edit, undo);
+    FormulaDeletion edit = {.sheet = sheet, .at = at, .count = count, .rows = rows};
+    undo = g_array_new(FALSE, FALSE, sizeof(FormulaUndo));
+    prepare_formulas(book, &edit, undo);
   }
   /* libspreadsheet 1.12 returns FALSE for these shifts on success, TRUE
      on failure; mirror the legacy mapping instead of the header docs. */
@@ -1876,7 +1909,7 @@ static int book_edit_structure(GnmBook *book, int index, int at, int count, int 
   }
   if (undo) {
     for (guint i = 0; i < undo->len; ++i) {
-      SumUndo saved = g_array_index(undo, SumUndo, i);
+      FormulaUndo saved = g_array_index(undo, FormulaUndo, i);
       if (result) {
         sheet_cell_set_expr(saved.cell, saved.original);
       }
