@@ -5,7 +5,7 @@
   "description": "Open and save spreadsheets with the Gnumeric library.",
   "dependencies": {
     "ziran/csv": "0edbe9aaeae9d8889727afa9c49037e4d96d11c0",
-    "ziran/formula": "45d2cbfa42a1a2aa199b704707055c108a6b9b67"
+    "ziran/formula": "ecdaa502353e482c079a527af0ab0a1619e8671d"
   },
   "entries": {
     "document": {

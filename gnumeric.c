@@ -1649,21 +1649,12 @@ static int book_save(GnmBook *book, const char *path, int private_save) {
    gnm_cell_get_entered_text, which formats literal numbers with the cell
    number format, gnm_cell_get_text_for_editing returns a full-precision
    general number, a percent as value*100 with a percent sign, dates with
-   their time when present and formulas verbatim. A quoted string comes
-   back without its leading apostrophe, so the caller adds it again. */
+   their time when present and formulas verbatim. The returned text already
+   includes the apostrophe needed to re-enter a quoted literal. */
 static char *cell_edit_text(GnmCell const *cell) {
   gboolean quoted = FALSE;
   int cursor = 0;
-  char *text = gnm_cell_get_text_for_editing(cell, &quoted, &cursor);
-  if (!text) {
-    return NULL;
-  }
-  if (!quoted) {
-    return text;
-  }
-  char *combined = g_strconcat("'", text, NULL);
-  g_free(text);
-  return combined;
+  return gnm_cell_get_text_for_editing(cell, &quoted, &cursor);
 }
 
 static char *book_cell_text(GnmBook *book, int index, int row, int column) {
