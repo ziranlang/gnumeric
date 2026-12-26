@@ -1,6 +1,7 @@
 #include "zx/runtime.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <workbook__engine.h>
 
 static ZxValue display(ZxRuntime *runtime, Workbook *book, int sheet, int row,
@@ -27,6 +28,36 @@ static int coordinate(ZxValue value, int limit) {
                  value.number == floor(value.number)
              ? (int)value.number
              : -1;
+}
+
+// The editor uses a leading apostrophe to force text. Keep plain text raw
+// (the formula parser limits string constants), and quote ambiguous input
+// using Excel string syntax so dependent formulas also receive text.
+static int set_input(Workbook *book, int sheet, int row, int column, char *text) {
+  char *quoted = NULL;
+  if (*text == '\'') {
+    text++;
+    const char *first = text + strspn(text, " \t\r\n");
+    if (!*first || strchr("=+-.0123456789#TtFf", *first)) {
+      size_t length = strlen(text);
+      if (length > (SIZE_MAX - 4) / 2 || !(quoted = malloc(length * 2 + 4))) {
+        return 0;
+      }
+      char *out = quoted;
+      *out++ = '=';
+      *out++ = '"';
+      for (; *text; text++) {
+        if (*text == '"') *out++ = '"';
+        *out++ = *text;
+      }
+      *out++ = '"';
+      *out = 0;
+      text = quoted;
+    }
+  }
+  int ok = workbook__engine_WorkbookSetCell(book, sheet, row, column, (int8_t *)text);
+  free(quoted);
+  return ok;
 }
 
 static ZxValue calculate(ZxRuntime *runtime, ZxValue self, const ZxValue *args,
@@ -63,8 +94,7 @@ static ZxValue calculate(ZxRuntime *runtime, ZxValue self, const ZxValue *args,
       goto done;
     }
     char *text = zx_to_utf8(runtime, fields[3]);
-    int success =
-        workbook__engine_WorkbookSetCell(book, sheet, row, column, (int8_t *)text);
+    int success = text && set_input(book, sheet, row, column, text);
     free(text);
     if (!success) {
       goto done;
@@ -74,8 +104,11 @@ static ZxValue calculate(ZxRuntime *runtime, ZxValue self, const ZxValue *args,
   result = zx_array(runtime, NULL, 0);
   for (size_t index = 0; index < length; index++) {
     ZxValue *fields = args[1].heap->items[index].heap->items;
-    ZxValue value = display(runtime, book, (int)fields[0].number, (int)fields[1].number,
-                            (int)fields[2].number);
+    ZxValue source = fields[3];
+    ZxValue value = source.heap->length && source.heap->text[0] == '\''
+        ? zx_string(runtime, source.heap->text + 1, source.heap->length - 1)
+        : display(runtime, book, (int)fields[0].number, (int)fields[1].number,
+                  (int)fields[2].number);
     zx_set(runtime, result, zx_number(index), value);
   }
 done:
