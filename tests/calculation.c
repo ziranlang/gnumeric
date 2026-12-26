@@ -8,6 +8,14 @@ int main(void) {
   memset(long_text, 'x', sizeof long_text);
   long_text[0] = '\'';
   long_text[sizeof long_text - 1] = 0;
+  char numeric[4098], formula[4098];
+  memset(numeric, '0', sizeof numeric);
+  memset(formula, 'x', sizeof formula);
+  numeric[0] = formula[0] = long_text[0];
+  numeric[4097] = formula[4097] = 0;
+  formula[1] = '=';
+  formula[1024] = formula[4096] = '"';
+  formula[2048] = '\\';
   const char *cases[][2] = {{"'=IF(D5>20,\"yes\",\"no\")", "=IF(D5>20,\"yes\",\"no\")"},
                             {"=A1", "=IF(D5>20,\"yes\",\"no\")"},
                             {"''word", "'word"},
@@ -23,6 +31,10 @@ int main(void) {
                             {"'=a\"&1&\"b", "=a\"&1&\"b"},
                             {"=A13", "=a\"&1&\"b"},
                             {"=A7", "TRUE"},
+                            {numeric, numeric + 1},
+                            {"=A16", numeric + 1},
+                            {formula, formula + 1},
+                            {"=A18", formula + 1},
                             {"=1+2", "3"}};
   const size_t count = sizeof cases / sizeof cases[0];
   ZxRuntime runtime = {0};

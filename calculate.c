@@ -31,8 +31,8 @@ static int coordinate(ZxValue value, int limit) {
 }
 
 // The editor uses a leading apostrophe to force text. Keep plain text raw
-// (the formula parser limits string constants), and quote ambiguous input
-// using Excel string syntax so dependent formulas also receive text.
+// and escape quotes and backslashes in ambiguous input so dependent
+// formulas receive the original text.
 static int set_input(Workbook *book, int sheet, int row, int column, char *text) {
   char *quoted = NULL;
   if (*text == '\'') {
@@ -47,7 +47,7 @@ static int set_input(Workbook *book, int sheet, int row, int column, char *text)
       *out++ = '=';
       *out++ = '"';
       for (; *text; text++) {
-        if (*text == '"') *out++ = '"';
+        if (*text == '"' || *text == '\\') *out++ = *text;
         *out++ = *text;
       }
       *out++ = '"';
