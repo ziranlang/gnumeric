@@ -35,14 +35,17 @@ int main(void) {
                             {"=A16", numeric + 1},
                             {formula, formula + 1},
                             {"=A18", formula + 1},
-                            {"=1+2", "3"}};
+                            {"=1+2", "3"},
+                            {"=SUM(A20:A20)", "3"},
+                            {"='Sheet1'!A21*2", "6"},
+                            {"='Sam''s shop'!A22+1", "7"}};
   const size_t count = sizeof cases / sizeof cases[0];
   ZxRuntime runtime = {0};
   zx_initialize(&runtime);
-  ZxValue name = zx_utf8(&runtime, "Sheet1");
-  ZxValue args[] = {zx_array(&runtime, &name, 1), zx_array(&runtime, NULL, 0)};
+  ZxValue names[] = {zx_utf8(&runtime, "Sheet1"), zx_utf8(&runtime, "Sam's shop")};
+  ZxValue args[] = {zx_array(&runtime, names, 2), zx_array(&runtime, NULL, 0)};
   for (size_t i = 0; i < count; i++) {
-    ZxValue fields[] = {zx_number(0), zx_number(i), zx_number(0),
+    ZxValue fields[] = {zx_number(i + 2 == count), zx_number(i), zx_number(0),
                         zx_utf8(&runtime, cases[i][0])};
     zx_set(&runtime, args[1], zx_number(i), zx_array(&runtime, fields, 4));
   }
@@ -58,7 +61,7 @@ int main(void) {
       char *edit = zx_to_utf8(&runtime, source);
       char *text = zx_to_utf8(&runtime, value);
       if (strcmp(edit, cases[i][0]) || strcmp(text, cases[i][1]) ||
-          value.type != (i + 1 == count ? ZX_NUMBER : ZX_STRING)) {
+          value.type != (i + 4 >= count ? ZX_NUMBER : ZX_STRING)) {
         fprintf(stderr, "A%zu input [%.40s] result [%.40s] length %zu\n", i + 1, edit,
                 text, strlen(text));
         failed = 1;

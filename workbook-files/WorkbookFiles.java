@@ -110,7 +110,12 @@ public final class WorkbookFiles {
                         .attribute(null, "Col", cell.getString("column"));
                     if (!text.startsWith("=")) {
                         String type = "60";
-                        try {
+                        if (text.startsWith("'")) {
+                            text = text.substring(1);
+                        } else if ("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text)) {
+                            type = "20";
+                            text = text.toUpperCase(Locale.ROOT);
+                        } else try {
                             double n = Double.parseDouble(text);
                             if (!Double.isNaN(n) && !Double.isInfinite(n))
                                 type = "40";
@@ -158,6 +163,16 @@ public final class WorkbookFiles {
                 return xml.getAttributeValue(i);
         return null;
     }
+    private static boolean literalNeedsQuote(String text) {
+        if (text.startsWith("=") || text.startsWith("'") || "true".equalsIgnoreCase(text)
+            || "false".equalsIgnoreCase(text))
+            return true;
+        try {
+            return Double.isFinite(Double.parseDouble(text));
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
     private static int repeat(XmlPullParser xml, String name) throws IOException {
         String raw = attribute(xml, name);
         int count = raw == null ? 1 : Integer.parseInt(raw);
@@ -183,7 +198,8 @@ public final class WorkbookFiles {
             }
         }, null);
         JSONArray sheets = new JSONArray();
-        JSONObject sheet = null, cells = null;
+        JSONObject sheet = null, cells = null, expressions = null;
+        int sheetDepth = 0;
         int row = 0, col = 0, rows = 1, columns = 1, count = 0;
         String sheetTag = ods ? "table" : "Sheet";
         StringBuilder paragraph = null;
@@ -195,6 +211,8 @@ public final class WorkbookFiles {
                 if (sheets.length() >= 64 || sheet != null)
                     throw new IOException();
                 cells = new JSONObject();
+                expressions = new JSONObject();
+                sheetDepth = xml.getDepth();
                 String name = ods ? attribute(xml, "name") : null;
                 sheet = new JSONObject()
                             .put("name",
@@ -210,14 +228,31 @@ public final class WorkbookFiles {
                 continue;
             else if (event == XmlPullParser.END_TAG && sheetTag.equals(tag))
                 sheet = null;
-            else if (!ods && event == XmlPullParser.START_TAG && "Name".equals(tag))
+            else if (!ods && event == XmlPullParser.START_TAG && xml.getDepth() == sheetDepth + 1
+                && "Name".equals(tag))
                 sheet.put("name", xml.nextText());
             else if (!ods && event == XmlPullParser.START_TAG && "Cell".equals(tag)) {
                 row = Integer.parseInt(attribute(xml, "Row"));
                 col = Integer.parseInt(attribute(xml, "Col"));
                 if (++count > 100000)
                     throw new IOException();
-                put(cells, row, col, xml.nextText());
+                String id = attribute(xml, "ExprID");
+                String type = attribute(xml, "ValueType");
+                String text = xml.nextText();
+                if ("60".equals(type) && literalNeedsQuote(text))
+                    text = "'" + text;
+                put(cells, row, col, text);
+                if (id != null && !id.isEmpty()) {
+                    JSONObject cell = cells.getJSONObject(Long.toString((long) row * 16384 + col));
+                    if (!text.isEmpty()) {
+                        expressions.put(id, cell);
+                    } else {
+                        JSONObject origin = expressions.getJSONObject(id);
+                        cell.put("shared", new JSONObject().put("text", origin.getString("text"))
+                            .put("rows", row - origin.getInt("row"))
+                            .put("columns", col - origin.getInt("column")));
+                    }
+                }
             } else if (ods && event == XmlPullParser.START_TAG
                 && "table-row".equals(tag)) {
                 col = 0;
