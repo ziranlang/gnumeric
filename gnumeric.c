@@ -1619,7 +1619,9 @@ static int book_save(GnmBook *book, const char *path, int private_save) {
     char *temporary = NULL;
     GsfOutput *saved = temporary_output(path, private_save, &temporary);
     if (saved) {
-      ok = write_output(book->view, saved, "Gnumeric_XmlIO:sax");
+      const char *format =
+          extension_is(path, ".xlsx") ? "Gnumeric_Excel:xlsx2" : "Gnumeric_XmlIO:sax";
+      ok = write_output(book->view, saved, format);
       if (!gsf_output_is_closed(saved)) {
         if (!gsf_output_close(saved)) {
           ok = 0;
