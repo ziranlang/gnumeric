@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reduce memory held by undo history in Linux spreadsheets.
+- Reduce undo memory and promptly release discarded snapshots and copied ranges in Linux spreadsheets.
 - Show distinct charts of the same size and reuse unchanged chart images while editing on Linux.
 - Android opens compressed workbooks with named ranges, shared formulas and literal text. Quoted sheet references calculate on Android and web.
 - Save `.xlsx` files as Excel workbooks on Linux.

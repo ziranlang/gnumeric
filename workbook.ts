@@ -55,11 +55,13 @@ export interface ChartBounds {
 }
 
 export interface Clipboard {
+  release?: () => void;
   rows: () => number;
   columns: () => number;
 }
 
 export interface Snapshot {
+  release?: () => void;
   cells: () => number;
   uri: () => string;
 }

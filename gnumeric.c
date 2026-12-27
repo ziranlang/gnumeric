@@ -138,21 +138,23 @@ static void workbook_finalize(void *data) {
   g_free(book);
 }
 
-static void snapshot_finalize(void *data) {
-  GnmSnapshot *snapshot = data;
-  if (!snapshot) {
-    return;
-  }
-  g_free(snapshot->bytes);
-  g_free(snapshot->uri);
-  g_free(snapshot);
+/* Keep the userdata shell valid until GC even when the editor drops a
+ * history entry or clipboard before the next collection. */
+static void snapshot_release(GnmSnapshot *snapshot) {
+  g_clear_pointer(&snapshot->bytes, g_free);
+  g_clear_pointer(&snapshot->uri, g_free);
+  snapshot->length = 0;
+  snapshot->cells = 0;
 }
 
-static void clipboard_finalize(void *data) {
-  GnmClipboard *copy = data;
-  if (!copy) {
-    return;
+static void snapshot_finalize(void *data) {
+  if (data) {
+    snapshot_release(data);
+    g_free(data);
   }
+}
+
+static void clipboard_release(GnmClipboard *copy) {
   if (copy->region) {
     cellregion_unref(copy->region);
     copy->region = NULL;
@@ -165,7 +167,15 @@ static void clipboard_finalize(void *data) {
     g_object_unref(copy->view);
     copy->view = NULL;
   }
-  g_free(copy);
+  copy->rows = 0;
+  copy->columns = 0;
+}
+
+static void clipboard_finalize(void *data) {
+  if (data) {
+    clipboard_release(data);
+    g_free(data);
+  }
 }
 
 static const ZxClass workbook_class = {"GnumericWorkbook", workbook_finalize, NULL};
@@ -3187,6 +3197,22 @@ static ZxValue method_chart_png(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   return result;
 }
 
+static ZxValue method_snapshot_release(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                       size_t count) {
+  (void)r;
+  (void)fn;
+  snapshot_release(zx_check_userdata(args, count, 0, &snapshot_class, "release"));
+  return zx_null();
+}
+
+static ZxValue method_clipboard_release(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                        size_t count) {
+  (void)r;
+  (void)fn;
+  clipboard_release(zx_check_userdata(args, count, 0, &clipboard_class, "release"));
+  return zx_null();
+}
+
 static ZxValue method_copy_range(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                  size_t count) {
   (void)r;
@@ -3204,6 +3230,7 @@ static ZxValue method_copy_range(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   ZxValue methods = zx_object(r, NULL, NULL, 0);
   bind(r, &methods, "rows", method_clipboard_rows);
   bind(r, &methods, "columns", method_clipboard_columns);
+  bind(r, &methods, "release", method_clipboard_release);
   return zx_userdata(r, &clipboard_class, copy, methods);
 }
 
@@ -3232,6 +3259,7 @@ static ZxValue method_snapshot(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   ZxValue methods = zx_object(r, NULL, NULL, 0);
   bind(r, &methods, "cells", method_snapshot_cells);
   bind(r, &methods, "uri", method_snapshot_uri);
+  bind(r, &methods, "release", method_snapshot_release);
   return zx_userdata(r, &snapshot_class, snapshot, methods);
 }
 
