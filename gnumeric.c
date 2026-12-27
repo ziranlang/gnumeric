@@ -93,7 +93,8 @@ typedef struct {
 } GnmBook;
 
 typedef struct {
-  GsfOutput *stream;
+  guint8 *bytes;
+  gsize length;
   char *uri;
   int cells;
 } GnmSnapshot;
@@ -142,10 +143,7 @@ static void snapshot_finalize(void *data) {
   if (!snapshot) {
     return;
   }
-  if (snapshot->stream) {
-    g_object_unref(snapshot->stream);
-    snapshot->stream = NULL;
-  }
+  g_free(snapshot->bytes);
   g_free(snapshot->uri);
   g_free(snapshot);
 }
@@ -2541,8 +2539,18 @@ static GnmSnapshot *book_snapshot(GnmBook *book) {
     g_object_unref(output);
     return NULL;
   }
+  /* Undo retains many snapshots. Drop the serialization stream and its
+     spare growth capacity once each snapshot has been serialized. */
+  gsf_off_t length = gsf_output_size(output);
+  const guint8 *bytes = gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output));
+  if (!bytes || length <= 0 || (guint64)length > G_MAXSIZE) {
+    g_object_unref(output);
+    return NULL;
+  }
   GnmSnapshot *snapshot = g_new0(GnmSnapshot, 1);
-  snapshot->stream = output;
+  snapshot->length = (gsize)length;
+  snapshot->bytes = g_memdup2(bytes, snapshot->length);
+  g_object_unref(output);
   Workbook *workbook = wb_view_get_workbook(book->view);
   const char *uri = go_doc_get_uri(GO_DOC(workbook));
   snapshot->uri = uri ? g_strdup(uri) : NULL;
@@ -2556,16 +2564,11 @@ static GnmSnapshot *book_snapshot(GnmBook *book) {
 }
 
 static int book_restore_snapshot(GnmBook *book, GnmSnapshot *snapshot) {
-  if (!snapshot || !snapshot->stream) {
+  if (!snapshot || !snapshot->bytes || !snapshot->length) {
     return 0;
   }
-  GsfOutputMemory *memory = GSF_OUTPUT_MEMORY(snapshot->stream);
-  gsize length = gsf_output_size(GSF_OUTPUT(memory));
-  const guint8 *bytes = gsf_output_memory_get_bytes(memory);
-  if (!bytes || !length) {
-    return 0;
-  }
-  WorkbookView *view = read_document(bytes, length, snapshot->uri, OPEN_GNUMERIC);
+  WorkbookView *view =
+      read_document(snapshot->bytes, snapshot->length, snapshot->uri, OPEN_GNUMERIC);
   if (!view) {
     return 0;
   }
