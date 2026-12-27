@@ -70,12 +70,25 @@ typedef struct {
   int cells;
 } GnmSheetMeta;
 
+#define CHART_CACHE_LIMIT 24
+
+typedef struct {
+  int sheet;
+  int chart;
+  int width;
+  int height;
+  unsigned long revision;
+  uint32_t resource;
+} GnmChartCache;
+
 typedef struct {
   WorkbookView *view;
   int is_ods; /* opened or written as ODF */
   GnmSheetMeta *sheets;
   int sheet_count;
   unsigned long revision;
+  GnmChartCache *charts;
+  int chart_count;
   int closed;
 } GnmBook;
 
@@ -93,19 +106,6 @@ typedef struct {
   int columns;
 } GnmClipboard;
 
-typedef struct {
-  GnmBook *book;
-  int index;
-  int width;
-  int height;
-  uint32_t resource;
-  int valid;
-} GnmChartCache;
-
-#define CHART_CACHE_LIMIT 24
-
-static GnmChartCache chart_cache[CHART_CACHE_LIMIT];
-
 /* Release every resource the workbook owns; the finalizer keeps freeing
  * the wrapper struct because free() may run while the userdata value is
  * still reachable and would leave it pointing at freed memory. */
@@ -121,12 +121,9 @@ static void workbook_release(GnmBook *book) {
   g_free(book->sheets);
   book->sheets = NULL;
   book->sheet_count = 0;
-  for (int i = 0; i < CHART_CACHE_LIMIT; i++) {
-    if (chart_cache[i].book == book) {
-      chart_cache[i].book = NULL;
-      chart_cache[i].valid = 0;
-    }
-  }
+  g_free(book->charts);
+  book->charts = NULL;
+  book->chart_count = 0;
 }
 
 static void workbook_finalize(void *data) {
@@ -195,8 +192,6 @@ static Sheet *book_sheet(GnmBook *book, int index) {
 static void mark_changed(GnmBook *book) {
   book->revision++;
 }
-
-static void invalidate_chart_cache(GnmBook *book);
 
 static void bind(ZxRuntime *r, ZxValue *methods, const char *name, ZxNative fn) {
   zx_set(r, *methods, zx_utf8(r, name), zx_native_closure(r, fn, NULL, 0));
@@ -1398,15 +1393,6 @@ static int book_refresh_cell_change(GnmBook *book, int index) {
   return 1;
 }
 
-static void invalidate_chart_cache(GnmBook *book) {
-  for (int i = 0; i < CHART_CACHE_LIMIT; i++) {
-    if (chart_cache[i].valid && chart_cache[i].book == book) {
-      chart_cache[i].book = NULL;
-      chart_cache[i].valid = 0;
-    }
-  }
-}
-
 static GnmBook *book_open(const char *path) {
   if (!ensure_gnumeric()) {
     return NULL;
@@ -1760,7 +1746,6 @@ static int book_set_cell(GnmBook *book, int index, int row, int column,
     }
     sheet_cell_set_text(cell, text, NULL);
   }
-  invalidate_chart_cache(book);
   return book_refresh_cell_change(book, index);
 }
 
@@ -1913,7 +1898,6 @@ static int book_edit_structure(GnmBook *book, int index, int at, int count, int 
   if (result) {
     return 0;
   }
-  invalidate_chart_cache(book);
   return book_refresh(book);
 }
 
@@ -1942,7 +1926,6 @@ static int book_set_rows_hidden(GnmBook *book, int index, int first, int last,
   /* colrow_set_visibility takes the wanted visibility; rows are FALSE
      in its is_cols flag. */
   colrow_set_visibility(sheet, FALSE, hidden ? FALSE : TRUE, first, last);
-  invalidate_chart_cache(book);
   return book_refresh(book);
 }
 
@@ -2178,7 +2161,6 @@ static int book_style_range(GnmBook *book, int index, int start_row, int start_c
   range.end.col = end_col;
   range.end.row = end_row;
   sheet_style_apply_range(sheet, &range, style);
-  invalidate_chart_cache(book);
   mark_changed(book);
   return 1;
 }
@@ -2241,7 +2223,6 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
       }
       g_slist_free(overlaps);
     }
-    invalidate_chart_cache(book);
     mark_changed(book);
     return 1;
   }
@@ -2343,7 +2324,6 @@ static int book_format_range(GnmBook *book, int index, int r0, int c0, int r1, i
   sheet_style_apply_range(sheet, &range, style);
   /* Number formats render lazily; drop the old rendered text. */
   sheet_range_unrender(sheet, &range);
-  invalidate_chart_cache(book);
   mark_changed(book);
   return 1;
 }
@@ -2400,39 +2380,32 @@ static int book_chart_bounds(GnmBook *book, int index, int chart_index,
   return 1;
 }
 
-static void chart_cache_reset(int slot) {
-  chart_cache[slot].book = NULL;
-  chart_cache[slot].valid = 0;
-}
-
-static int chart_cache_slot(GnmBook *book, int index, int width, int height) {
-  for (int i = 0; i < CHART_CACHE_LIMIT; i++) {
-    if (chart_cache[i].valid && chart_cache[i].book == book &&
-        chart_cache[i].index == index && chart_cache[i].width == width &&
-        chart_cache[i].height == height) {
-      return i;
+/* ZX resources are immutable and live as long as their runtime. Keep only
+   recent handles in the owning book. After an edit (including undo), reuse
+   one only if rendering the new revision produces exactly the same PNG. */
+static int chart_cache_find(ZxRuntime *r, GnmBook *book, GnmChartCache key,
+                            const GByteArray *png, ZxValue *result) {
+  for (int i = 0; i < book->chart_count; i++) {
+    GnmChartCache entry = book->charts[i];
+    if (entry.sheet != key.sheet || entry.chart != key.chart ||
+        entry.width != key.width || entry.height != key.height) {
+      continue;
     }
-  }
-  int slot = -1;
-  for (int i = 0; i < CHART_CACHE_LIMIT && slot < 0; i++) {
-    if (!chart_cache[i].valid) {
-      slot = i;
+    if (png) {
+      const ZxResource *old = &r->program.resources[entry.resource];
+      if (old->length != png->len || memcmp(old->bytes, png->data, png->len)) {
+        continue;
+      }
+    } else if (entry.revision != book->revision) {
+      continue;
     }
+    entry.revision = book->revision;
+    memmove(book->charts + 1, book->charts, i * sizeof entry);
+    book->charts[0] = entry;
+    *result = zx_resource(r, entry.resource);
+    return 1;
   }
-  for (int i = 0; i < CHART_CACHE_LIMIT && slot < 0; i++) {
-    if (!chart_cache[i].book || chart_cache[i].book != book) {
-      slot = i;
-    }
-  }
-  if (slot < 0) {
-    slot = 0;
-  }
-  chart_cache_reset(slot);
-  chart_cache[slot].book = book;
-  chart_cache[slot].index = index;
-  chart_cache[slot].width = width;
-  chart_cache[slot].height = height;
-  return slot;
+  return 0;
 }
 
 static cairo_status_t png_write(void *closure, const unsigned char *data,
@@ -2458,20 +2431,17 @@ static int book_chart_png(ZxRuntime *r, GnmBook *book, int index, int chart_inde
   if (height > 960) {
     height = 960;
   }
-  int slot = chart_cache_slot(book, index, width, height);
-  if (chart_cache[slot].valid) {
-    *result = zx_resource(r, chart_cache[slot].resource);
+  GnmChartCache key = {index, chart_index, width, height, book->revision, 0};
+  if (chart_cache_find(r, book, key, NULL, result)) {
     return 1;
   }
   Sheet *sheet = NULL;
   SheetObject *object = book_chart_object(book, index, chart_index, &sheet);
   if (!object || !sheet) {
-    chart_cache_reset(slot);
     return 0;
   }
   GogGraph *graph = sheet_object_graph_get_gog(object);
   if (!graph) {
-    chart_cache_reset(slot);
     return 0;
   }
   cairo_surface_t *surface =
@@ -2486,14 +2456,24 @@ static int book_chart_png(ZxRuntime *r, GnmBook *book, int index, int chart_inde
   cairo_surface_destroy(surface);
   if (status != CAIRO_STATUS_SUCCESS) {
     g_byte_array_unref(buffer);
-    chart_cache_reset(slot);
     return 0;
+  }
+  if (chart_cache_find(r, book, key, buffer, result)) {
+    g_byte_array_unref(buffer);
+    return 1;
   }
   size_t length = buffer->len;
   unsigned char *bytes = g_byte_array_free(buffer, FALSE);
-  chart_cache[slot].resource = zx_resource_append(r, "image/png", bytes, length);
-  chart_cache[slot].valid = 1;
-  *result = zx_resource(r, chart_cache[slot].resource);
+  key.resource = zx_resource_append(r, "image/png", bytes, length);
+  if (!book->charts) {
+    book->charts = g_new(GnmChartCache, CHART_CACHE_LIMIT);
+  }
+  if (book->chart_count < CHART_CACHE_LIMIT) {
+    book->chart_count++;
+  }
+  memmove(book->charts + 1, book->charts, (book->chart_count - 1) * sizeof key);
+  book->charts[0] = key;
+  *result = zx_resource(r, key.resource);
   return 1;
 }
 
@@ -2545,7 +2525,6 @@ static int book_paste_range(GnmBook *book, int index, int row, int column,
   if (clipboard_paste_region(copy->region, &target, gnm_context) != 0) {
     return 0;
   }
-  invalidate_chart_cache(book);
   return book_refresh(book);
 }
 
@@ -2592,7 +2571,6 @@ static int book_restore_snapshot(GnmBook *book, GnmSnapshot *snapshot) {
   }
   g_object_unref(book->view);
   book->view = view;
-  invalidate_chart_cache(book);
   return book_refresh(book);
 }
 
@@ -2608,7 +2586,6 @@ static int sheet_name_available(Workbook *wb, Sheet *current, const char *name) 
 }
 
 static int sheets_changed(GnmBook *book) {
-  invalidate_chart_cache(book);
   return book_refresh(book);
 }
 

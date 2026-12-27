@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show distinct charts of the same size and reuse unchanged chart images while editing on Linux.
 - Android opens compressed workbooks with named ranges, shared formulas and literal text. Quoted sheet references calculate on Android and web.
 - Save `.xlsx` files as Excel workbooks on Linux.
 - Keep long literal text and backslashes intact when editing, displaying and referencing cells, including on web and Android.
