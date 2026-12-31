@@ -4,8 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Open and save spreadsheets with the Gnumeric library.",
   "dependencies": {
-    "ziran/csv": "795785a78393d34e78293f31654761c4a659ff12",
-    "ziran/formula": "8aaddf8d35b7261764d27f37a30126c4e5837963"
+    "ziran/csv": "2cf9e91890db0f3c7e7fc44bec26235635bd40b1",
+    "ziran/formula": "c6c051500c15b0927254f36fa522a1f9a49ecbd3"
   },
   "entries": {
     "document": {
